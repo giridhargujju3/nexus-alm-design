@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.data
+.env
+.env.*
+.gitignore
+Dockerfile
+.dockerignore
+npm-debug.log
+pnpm-debug.log
+README.md

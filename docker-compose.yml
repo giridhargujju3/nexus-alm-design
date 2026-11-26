@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sdlm-postgres
+    environment:
+      POSTGRES_DB: sdlm
+      POSTGRES_USER: sdlm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the local .env file}
+    volumes:
+      - sdlm-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sdlm -d sdlm"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  sdlm:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sdlm-workspace
+    ports:
+      - "4111:4111"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4111
+      SDLM_DATA_DIR: /app/data
+      SDLM_ENCRYPTION_KEY: ${SDLM_ENCRYPTION_KEY:?Set SDLM_ENCRYPTION_KEY in the local .env file}
+      SDLM_ENABLE_VERIFICATION_WORKER: "false"
+      SDLM_AI_BASE_URL: ${SDLM_AI_BASE_URL:-}
+      SDLM_AI_MODEL: ${SDLM_AI_MODEL:-}
+      SDLM_AI_FALLBACK_BASE_URL: ${SDLM_AI_FALLBACK_BASE_URL:-}
+      SDLM_AI_FALLBACK_MODEL: ${SDLM_AI_FALLBACK_MODEL:-}
+      AUTH_COOKIE_SECURE: "false"
+      DATABASE_URL: postgres://sdlm:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the local .env file}@postgres:5432/sdlm
+    volumes:
+      - sdlm-data:/app/data
+    restart: unless-stopped
+
+  verification-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sdlm-verification-worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4112
+      HOSTNAME: 127.0.0.1
+      SDLM_DATA_DIR: /app/data
+      SDLM_ENCRYPTION_KEY: ${SDLM_ENCRYPTION_KEY:?Set SDLM_ENCRYPTION_KEY in the local .env file}
+      SDLM_ENABLE_VERIFICATION_WORKER: "true"
+      SDLM_AI_BASE_URL: ${SDLM_AI_BASE_URL:-}
+      SDLM_AI_MODEL: ${SDLM_AI_MODEL:-}
+      SDLM_AI_FALLBACK_BASE_URL: ${SDLM_AI_FALLBACK_BASE_URL:-}
+      SDLM_AI_FALLBACK_MODEL: ${SDLM_AI_FALLBACK_MODEL:-}
+      AUTH_COOKIE_SECURE: "false"
+      DATABASE_URL: postgres://sdlm:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the local .env file}@postgres:5432/sdlm
+    volumes:
+      - sdlm-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  sdlm-data:
+  sdlm-postgres:

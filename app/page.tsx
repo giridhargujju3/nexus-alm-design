@@ -1,5 +1,5 @@
-import NexusApp from "@/components/nexus-app"
+import SdlmApp from "@/components/nexus-app"
 
 export default function Page() {
-  return <NexusApp />
+  return <SdlmApp />
 }

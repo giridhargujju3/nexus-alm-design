@@ -1,13 +1,47 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
-  Activity, AlertTriangle, Archive, ArrowDownRight, ArrowUpRight, Bell, BookOpen, Bot, Boxes, Bug, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, Code2, Command, FileCheck2, FileCode2, FileText, Filter, GitBranch, GitCommitHorizontal, GitPullRequest, LayoutDashboard, LifeBuoy, ListChecks, LockKeyhole, Menu, Moon, MoreHorizontal, PackageCheck, PanelLeftClose, Plus, Search, Settings2, ShieldCheck, Sparkles, Target, Users, Workflow, X, Zap,
+  Activity, AlertTriangle, Archive, ArrowDownRight, ArrowUpRight, ArrowRight, Bell, BookOpen, Bot, Boxes, Bug, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, Code2, Command, Eye, EyeOff, FileCheck2, FileCode2, FileText, Filter, GitBranch, GitCommitHorizontal, GitPullRequest, LayoutDashboard, LifeBuoy, ListChecks, LockKeyhole, LogOut, Menu, Moon, MoreHorizontal, PackageCheck, PanelLeftClose, Plus, Search, Settings2, ShieldCheck, Sparkles, Target, Users, Workflow, X, Zap,
 } from "lucide-react"
+import EngineeringWorkspace from "@/components/engineering-workspace"
+import WorkspaceIntelligence from "@/components/workspace-intelligence"
+
+type AppUser = { name: string; email: string; role: string }
+type RepositoryProvider = "github" | "gitlab"
+type RepositoryRecord = {
+  id: string
+  provider: RepositoryProvider
+  name: string
+  fullName: string
+  url: string
+  defaultBranch: string
+  language: string | null
+  description: string | null
+  visibility: "private" | "public"
+  stars: number
+  updatedAt: string
+  connectedAt: string
+}
+type VerificationRun = {
+  id: string; repositoryId: string; repositoryName: string; repositoryUrl: string; provider: RepositoryProvider; snapshotId: string | null; commitSha: string | null; branch: string | null
+  status: "queued" | "running" | "completed" | "failed"; progress: number; stage: string
+  summary: { scannedFiles?: number; testFiles?: number; qualityScore?: number; findings?: Record<string, number>; inspectionMode?: string; omittedFiles?: number; treeTruncated?: boolean } | null
+  error: string | null; createdAt: string; completedAt: string | null
+}
+type FindingRecord = {
+  id: string; runId: string; snapshotId: string; severity: "Critical" | "High" | "Medium" | "Low" | "Info"
+  category: string; title: string; detail: string; filePath: string | null; lineNumber: number | null; evidence: string | null
+  state: "Open" | "Needs review" | "Accepted" | "Resolved"; createdAt: string; repositoryName: string; repositoryUrl: string; provider: RepositoryProvider; commitSha: string
+}
+
+function initials(name: string) {
+  return name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() ?? "").join("") || "U"
+}
 
 type NavItem = { label: string; icon: typeof LayoutDashboard }
 const sections: { title: string; items: NavItem[] }[] = [
-  { title: "WORKSPACE", items: [{ label: "Dashboard", icon: LayoutDashboard }, { label: "Projects", icon: Boxes }, { label: "My Work", icon: ListChecks }, { label: "Notifications", icon: Bell }] },
+  { title: "WORKSPACE", items: [{ label: "Dashboard", icon: LayoutDashboard }, { label: "SDLM Overview", icon: Workflow }, { label: "Projects", icon: Boxes }, { label: "My Work", icon: ListChecks }, { label: "Notifications", icon: Bell }] },
   { title: "PLAN & DEFINE", items: [{ label: "Requirements", icon: FileCheck2 }, { label: "Backlog & Sprints", icon: Workflow }, { label: "Architecture", icon: Target }, { label: "Documents", icon: FileText }] },
   { title: "DEVELOP", items: [{ label: "Repositories", icon: GitBranch }, { label: "Code Reviews", icon: GitPullRequest }, { label: "Traceability", icon: GitCommitHorizontal }] },
   { title: "VERIFY & SHIP", items: [{ label: "Verification Center", icon: ShieldCheck }, { label: "Code Quality", icon: Activity }, { label: "Test Management", icon: Check }, { label: "Bugs & Issues", icon: Bug }, { label: "CI/CD Pipelines", icon: Zap }, { label: "Releases", icon: PackageCheck }] },
@@ -47,22 +81,34 @@ const findings = [
 function Pill({ children, tone = "gray" }: { children: React.ReactNode; tone?: string }) { return <span className={`pill ${tone}`}>{children}</span> }
 function Progress({ value, tone = "blue" }: { value: number; tone?: string }) { return <div className="progress"><span className={tone} style={{ width: `${value}%` }} /></div> }
 
-function Sidebar({ active, onSelect, collapsed, onCollapse }: { active: string; onSelect: (value: string) => void; collapsed: boolean; onCollapse: () => void }) {
+function sourceLink(finding: FindingRecord) {
+  if (!finding.filePath || !finding.commitSha) return null
+  const route = finding.provider === "github" ? "blob" : "-/blob"
+  const filePath = finding.filePath.split("/").map(encodeURIComponent).join("/")
+  return `${finding.repositoryUrl}/${route}/${finding.commitSha}/${filePath}${finding.lineNumber ? `#L${finding.lineNumber}` : ""}`
+}
+
+function SdlmMark() {
+  return <span className="brand-mark"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M27 10H17a5 5 0 0 0 0 10h7a5 5 0 0 1 0 10H13" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round"/><circle cx="28.5" cy="10" r="2" fill="#c8fff6"/><circle cx="11.5" cy="30" r="2" fill="#c8fff6"/></svg></span>
+}
+
+function Sidebar({ active, onSelect, collapsed, onCollapse, user }: { active: string; onSelect: (value: string) => void; collapsed: boolean; onCollapse: () => void; user: AppUser }) {
   return <aside className={`sidebar ${collapsed ? "collapsed" : ""}`}>
-    <div className="brand"><div className="brand-mark"><span>N</span></div>{!collapsed && <div><strong>NEXUS <b>ALM</b></strong><small>ENGINEERING CLOUD</small></div>}<button className="icon-btn sidebar-collapse" aria-label="Collapse navigation" onClick={onCollapse}><PanelLeftClose size={16}/></button></div>
-    <div className="workspace-switch"><div className="workspace-icon">AC</div>{!collapsed && <><div className="workspace-copy"><strong>Acme Corporation</strong><small>Engineering workspace</small></div><ChevronDown size={14}/></>}</div>
-    <nav aria-label="Main navigation" className="nav-list">{sections.map(section => <div className="nav-section" key={section.title}><div className="nav-heading">{!collapsed ? section.title : "···"}</div>{section.items.map(item => <button key={item.label} title={collapsed ? item.label : undefined} className={`nav-item ${active === item.label ? "active" : ""}`} onClick={() => onSelect(item.label)}><item.icon size={16}/>{!collapsed && <span>{item.label}</span>}{!collapsed && item.label === "Notifications" && <i className="nav-dot"/>}{!collapsed && item.label === "Verification Center" && <em>3</em>}</button>)}</div>)}</nav>
-    <div className="sidebar-bottom"><button className="nav-item"><CircleHelp size={16}/>{!collapsed && <span>Help center</span>}</button><button className="nav-item"><Settings2 size={16}/>{!collapsed && <span>Workspace settings</span>}</button><div className="profile-mini"><div className="avatar">AS</div>{!collapsed && <div><strong>Arun Singh</strong><small>Workspace admin</small></div>}{!collapsed && <MoreHorizontal size={16}/>}</div></div>
+    <div className="brand"><SdlmMark/>{!collapsed && <div><strong>SDLM</strong><small>SOFTWARE DELIVERY LIFECYCLE</small></div>}<button className="icon-btn sidebar-collapse" aria-label="Collapse navigation" onClick={onCollapse}><PanelLeftClose size={16}/></button></div>
+    <div className="workspace-switch"><div className="workspace-icon">{initials(user.name)}</div>{!collapsed && <><div className="workspace-copy"><strong>Personal workspace</strong><small>{user.email}</small></div><ChevronDown size={14}/></>}</div>
+    <nav aria-label="Main navigation" className="nav-list">{sections.map(section => <div className="nav-section" key={section.title}><div className="nav-heading">{!collapsed ? section.title : "···"}</div>{section.items.map(item => <button key={item.label} title={collapsed ? item.label : undefined} className={`nav-item ${active === item.label ? "active" : ""}`} onClick={() => onSelect(item.label)}><item.icon size={16}/>{!collapsed && <span>{item.label}</span>}</button>)}</div>)}</nav>
+    <div className="sidebar-bottom"><button className="nav-item"><CircleHelp size={16}/>{!collapsed && <span>Help center</span>}</button><button className="nav-item"><Settings2 size={16}/>{!collapsed && <span>Workspace settings</span>}</button><div className="profile-mini"><div className="avatar">{initials(user.name)}</div>{!collapsed && <div><strong>{user.name}</strong><small>{user.role}</small></div>}{!collapsed && <MoreHorizontal size={16}/>}</div></div>
   </aside>
 }
 
-function Topbar({ section, onSelect, dark, setDark }: { section: string; onSelect: (value: string) => void; dark: boolean; setDark: (value: boolean) => void }) {
+function Topbar({ section, onSelect, dark, setDark, onLogout }: { section: string; onSelect: (value: string) => void; dark: boolean; setDark: (value: boolean) => void; onLogout: () => void }) {
   const [query, setQuery] = useState("")
-  return <header className="topbar"><div className="crumb"><span>Workspace</span><ChevronRight size={14}/><strong>{section}</strong></div><div className="top-actions"><label className="global-search"><Search size={15}/><input aria-label="Search" placeholder="Search anything..." value={query} onChange={e => setQuery(e.target.value)} /><kbd>⌘ K</kbd></label><button className="icon-btn" aria-label="Toggle theme" onClick={() => setDark(!dark)}>{dark ? <Zap size={17}/> : <Moon size={17}/>}</button><button className="icon-btn notification-btn" aria-label="Notifications" onClick={() => onSelect("Notifications")}><Bell size={17}/><i/></button><div className="avatar">AS</div></div></header>
+  return <header className="topbar"><div className="crumb"><span>Workspace</span><ChevronRight size={14}/><strong>{section}</strong></div><div className="top-actions"><label className="global-search"><Search size={15}/><input aria-label="Search" placeholder="Search anything..." value={query} onChange={e => setQuery(e.target.value)} /><kbd>⌘ K</kbd></label><button className="icon-btn" aria-label="Toggle theme" onClick={() => setDark(!dark)}>{dark ? <Zap size={17}/> : <Moon size={17}/>}</button><button className="icon-btn notification-btn" aria-label="Notifications" onClick={() => onSelect("Notifications")}><Bell size={17}/><i/></button><button className="button secondary sign-in-button" onClick={onLogout}><LogOut size={14}/>Log out</button></div></header>
 }
 
-function Dashboard({ onSelect, onCreate }: { onSelect: (value: string) => void; onCreate: () => void }) {
-  return <><div className="page-heading"><div><div className="eyebrow">MONDAY, NOVEMBER 16, 2026 <span className="live-dot"/> LIVE WORKSPACE</div><h1>Good morning, Arun <span className="wave">—</span></h1><p>Here&apos;s what&apos;s happening across your engineering portfolio.</p></div><div className="heading-actions"><button className="button secondary"><Clock3 size={15}/> Last 30 days <ChevronDown size={14}/></button><button className="button primary" onClick={onCreate}><Plus size={16}/> Create project</button></div></div>
+function Dashboard({ onSelect, onCreate, userName }: { onSelect: (value: string) => void; onCreate: () => void; userName: string }) {
+  const today = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date()).toUpperCase()
+  return <><div className="page-heading"><div><div className="eyebrow">{today} <span className="live-dot"/> LIVE WORKSPACE</div><h1>Good morning, {userName.split(/\s+/)[0]} <span className="wave">—</span></h1><p>Here&apos;s what&apos;s happening across your engineering portfolio.</p></div><div className="heading-actions"><button className="button secondary"><Clock3 size={15}/> Last 30 days <ChevronDown size={14}/></button><button className="button primary" onClick={onCreate}><Plus size={16}/> Create project</button></div></div>
     <div className="kpi-grid">{[{ label: "Total projects", value: "12", change: "+2 this quarter", icon: Boxes, tone: "blue" }, { label: "Active projects", value: "8", change: "67% of portfolio", icon: Workflow, tone: "green" }, { label: "Requirements", value: "342", change: "+18 this month", icon: FileCheck2, tone: "violet" }, { label: "Open bugs", value: "28", change: "−12% vs. last month", icon: Bug, tone: "red" }, { label: "Test pass rate", value: "87.4%", change: "+4.2% this sprint", icon: Check, tone: "green" }, { label: "Quality score", value: "7.8", change: "Good · +0.6", icon: ShieldCheck, tone: "cyan" }].map((k, i) => <button className="kpi-card" key={k.label} onClick={() => onSelect(["Projects","Projects","Requirements","Bugs & Issues","Test Management","Code Quality"][i])}><div className={`kpi-icon ${k.tone}`}><k.icon size={17}/></div><span className="kpi-label">{k.label}<MoreHorizontal size={16}/></span><strong>{k.value}</strong><small className={i === 3 ? "negative" : "positive"}>{i === 3 ? <ArrowDownRight size={13}/> : <ArrowUpRight size={13}/>} {k.change}</small></button>)}</div>
     <div className="dashboard-grid"><section className="panel project-panel"><div className="panel-head"><div><h2>Project health</h2><p>Portfolio delivery and quality at a glance</p></div><button className="text-btn" onClick={() => onSelect("Projects")}>View all projects <ChevronRight size={14}/></button></div><div className="project-table-wrap"><table><thead><tr><th>PROJECT</th><th>OWNER</th><th>PROGRESS</th><th>OPEN BUGS</th><th>TEST COVERAGE</th><th>STATUS</th></tr></thead><tbody>{projects.slice(0,4).map(p => <tr key={p.id} onClick={() => onSelect("Projects")}><td><div className="project-cell"><div className={`project-symbol ${p.color}`}>{p.key.slice(0,1)}</div><div><strong>{p.name}</strong><small>{p.id}</small></div></div></td><td>{p.owner}</td><td><div className="progress-cell"><Progress value={p.progress} tone={p.color}/><span>{p.progress}%</span></div></td><td>{p.bugs}</td><td>{p.coverage}%</td><td><Pill tone={p.status === "On track" ? "green" : p.status === "At risk" ? "amber" : "red"}>{p.status}</Pill></td></tr>)}</tbody></table></div></section>
     <section className="panel chart-panel"><div className="panel-head"><div><h2>Delivery health</h2><p>Completed vs. planned work</p></div><button className="icon-btn small"><MoreHorizontal size={17}/></button></div><div className="chart-legend"><span><i className="legend-blue"/>Completed</span><span><i className="legend-gray"/>Planned</span></div><div className="chart-area"><div className="chart-y"><span>100</span><span>75</span><span>50</span><span>25</span><span>0</span></div><div className="chart-main"><div className="chart-gridlines"><i/><i/><i/><i/><i/></div><svg viewBox="0 0 480 190" preserveAspectRatio="none" aria-label="Delivery health trend chart"><defs><linearGradient id="fillBlue" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#3478f6" stopOpacity=".17"/><stop offset="100%" stopColor="#3478f6" stopOpacity="0"/></linearGradient></defs><path d="M0 146 C30 133 43 139 70 122 S110 105 140 112 S186 98 210 96 S250 77 280 84 S329 68 350 61 S390 73 420 48 S455 37 480 22 L480 190 L0 190Z" fill="url(#fillBlue)"/><path d="M0 146 C30 133 43 139 70 122 S110 105 140 112 S186 98 210 96 S250 77 280 84 S329 68 350 61 S390 73 420 48 S455 37 480 22" fill="none" stroke="#3478f6" strokeWidth="3" vectorEffect="non-scaling-stroke"/><path d="M0 158 C50 150 85 130 140 127 S210 115 280 109 S365 95 420 82 S450 75 480 68" fill="none" stroke="#9ca9ba" strokeWidth="2" strokeDasharray="5 5" vectorEffect="non-scaling-stroke"/></svg><div className="chart-x"><span>Oct 20</span><span>Oct 27</span><span>Nov 03</span><span>Nov 10</span><span>Nov 16</span></div></div></div></section>
@@ -70,10 +116,10 @@ function Dashboard({ onSelect, onCreate }: { onSelect: (value: string) => void; 
     <section className="panel activity-panel"><div className="panel-head"><div><h2>Recent activity</h2><p>Latest updates from your workspace</p></div><button className="icon-btn small"><MoreHorizontal size={17}/></button></div><div className="activity-list">{[{icon:GitPullRequest,title:"Pull request approved",sub:"PR #248 · citizen-portal-frontend",time:"12 min ago",tone:"blue"},{icon:ShieldCheck,title:"Verification completed",sub:"E-Commerce Platform · 3 findings",time:"38 min ago",tone:"green"},{icon:FileCheck2,title:"Requirement updated",sub:"REQ-042 · Profile management",time:"1 hour ago",tone:"violet"},{icon:Bug,title:"Critical bug assigned",sub:"BUG-128 · Payment timeout",time:"2 hours ago",tone:"red"}].map(a=><div className="activity-item" key={a.title}><div className={`activity-icon ${a.tone}`}><a.icon size={15}/></div><div className="activity-copy"><strong>{a.title}</strong><small>{a.sub}</small></div><time>{a.time}</time></div>)}</div></section>
     <section className="panel tasks-panel"><div className="panel-head"><div><h2>My work</h2><p>Tasks assigned to you</p></div><button className="text-btn" onClick={() => onSelect("My Work")}>View all <ChevronRight size={14}/></button></div><div className="my-task-list">{[{id:"T-348",title:"Review auth flow edge cases",project:"Citizen Service Portal",status:"In review",tone:"blue"},{id:"T-352",title:"Update API contract docs",project:"E-Commerce Platform",status:"To do",tone:"gray"},{id:"T-361",title:"Investigate flaky test suite",project:"HR Management System",status:"In progress",tone:"amber"}].map(t=><div className="my-task" key={t.id}><span className="check-circle"/><div><strong>{t.title}</strong><small>{t.id} <span>·</span> {t.project}</small></div><Pill tone={t.tone}>{t.status}</Pill></div>)}</div></section>
     <section className="panel ai-panel"><div className="panel-head"><div><h2><span className="ai-spark"><Sparkles size={15}/></span> AI insights</h2><p>Signals surfaced by your agents</p></div><button className="text-btn" onClick={() => onSelect("AI Agent Center")}>Agent center <ChevronRight size={14}/></button></div><div className="insight-card"><div className="insight-icon"><AlertTriangle size={16}/></div><div><Pill tone="amber">ATTENTION NEEDED</Pill><strong>3 requirements have no linked test cases</strong><p>Adding coverage now could prevent release delays in Citizen Service Portal.</p><button className="text-btn" onClick={() => onSelect("Traceability")}>Review traceability <ChevronRight size={13}/></button></div></div><div className="insight-foot"><span><span className="live-dot"/> Generated 8 minutes ago</span><span>Suggestions require review</span></div></section></div>
-    <div className="footer-note"><span><span className="live-dot"/> All systems operational</span><span>Last synced 2 minutes ago <span className="footer-divider">·</span> NEXUS ALM v2.4.0</span></div></>
+    <div className="footer-note"><span><span className="live-dot"/> All systems operational</span><span>Last synced 2 minutes ago <span className="footer-divider">·</span> SDLM v2.4.0</span></div></>
 }
 
-function PageContent({ section, onSelect, onCreate, onVerify }: { section: string; onSelect: (value: string) => void; onCreate: () => void; onVerify: () => void }) {
+function PageContent({ section, onSelect, onCreate, onVerify, userName }: { section: string; onSelect: (value: string) => void; onCreate: () => void; onVerify: () => void; userName: string }) {
  const [filter, setFilter] = useState("")
  const [tab, setTab] = useState("Overview")
  const [tasks,setTasks]=useState(tasksSeed)
@@ -81,7 +127,15 @@ function PageContent({ section, onSelect, onCreate, onVerify }: { section: strin
  const filteredProjects=projects.filter(p=>p.name.toLowerCase().includes(filter.toLowerCase())||p.id.toLowerCase().includes(filter.toLowerCase()))
  const headingMap: Record<string,string> = { "My Work":"My work", "Backlog & Sprints":"Backlog & sprints", "Code Reviews":"Code reviews", "Verification Center":"Verification center", "Code Quality":"Code quality & security", "Test Management":"Test management", "Bugs & Issues":"Bugs & issues", "CI/CD Pipelines":"CI/CD pipelines", "AI Agent Center":"AI agent center", "AI Assistant":"Project assistant", "Knowledge Base":"Knowledge base", "Reports & Analytics":"Reports & analytics", "Team & Users":"Team & users", "Audit Logs":"Audit logs" }
  const descriptions:Record<string,string>={Projects:"Manage your software portfolio, teams, and delivery health.",Requirements:"Define, review, and track product requirements from idea to release.","Backlog & Sprints":"Plan team capacity and move work through your delivery pipeline.",Repositories:"Connect source code and inspect repository health.","Verification Center":"Run evidence-backed analysis across source, dependencies, build, and tests.","Code Quality":"Understand code health, security exposure, and maintainability trends.",Traceability:"Follow requirements through design, implementation, testing, defects, and release.","Test Management":"Organize test plans, cases, runs, and evidence.","Bugs & Issues":"Track defects from discovery through verified resolution.",Architecture:"Document system design, decisions, and component relationships.",Documents:"Keep engineering documentation organized, reviewed, and current.","Code Reviews":"Review proposed changes with context and quality signals.","CI/CD Pipelines":"Monitor builds, checks, and delivery automation.",Releases:"Coordinate release readiness and deployment environments.","AI Agent Center":"Review specialized agent activity and human-approved suggestions.","AI Assistant":"Ask questions with project context and cited evidence.","Knowledge Base":"Search indexed engineering documents and decisions.","Reports & Analytics":"Build operational and executive views across your portfolio.","Team & Users":"Manage workspace members, roles, and project access.",Integrations:"Configure source control and engineering tools.",Settings:"Manage workspace preferences and verification defaults.","Audit Logs":"Review workspace actions and security events.",Notifications:"Stay on top of changes that need your attention.","My Work":"Prioritize your assigned engineering work."}
- if(section==="Dashboard") return <Dashboard onSelect={onSelect} onCreate={onCreate}/>;
+ if (section === "Dashboard") return <LiveDashboard onSelect={onSelect} userName={userName} />
+ if (section === "Integrations") return <IntegrationsPage />
+ if (section === "Reports & Analytics") return <ReportsPage onSelect={onSelect} />
+ if (section === "Verification Center") return <VerificationCenter onSelect={onSelect} />
+ if (["Requirements", "Documents", "Architecture", "Test Management", "Traceability"].includes(section)) return <EngineeringWorkspace section={section} />
+ if (["Audit Logs", "Knowledge Base", "AI Assistant"].includes(section)) return <WorkspaceIntelligence section={section} />
+ if (section === "Code Quality" || section === "Bugs & Issues" || section === "Traceability") return <FindingModules section={section} onSelect={onSelect} />
+ if (section === "Repositories") return <><div className="page-heading"><div><div className="eyebrow">ENGINEERING WORKSPACE <span className="eyebrow-dot">/</span> REPOSITORIES</div><h1>Repositories</h1><p>Connect source control, capture immutable commits, and run evidence-backed checks.</p></div></div><RepositoryPage onStartVerification={async repositoryId => { const response = await fetch("/api/verifications", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repositoryId }) }); const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not queue verification."); onSelect("Verification Center") }} /></>
+ if(section==="Dashboard") return <Dashboard onSelect={onSelect} onCreate={onCreate} userName={userName}/>;
  return <><div className="page-heading"><div><div className="eyebrow">ENGINEERING WORKSPACE <span className="eyebrow-dot">/</span> {section.toUpperCase()}</div><h1>{headingMap[section]||section}</h1><p>{descriptions[section]||"Explore and manage the work across your engineering lifecycle."}</p></div><div className="heading-actions">{section === "Verification Center" && <button className="button secondary" onClick={()=>setShowUpload(true)}><Archive size={15}/> Upload ZIP</button>}<button className="button primary" onClick={section === "Verification Center" ? onVerify : onCreate}><Plus size={16}/>{section === "Verification Center" ? "New verification" : section === "Projects" ? "Create project" : `Create ${section.endsWith("s") ? section.slice(0,-1) : section.toLowerCase()}`}</button></div></div>
  {section==="Projects" ? <><div className="toolbar panel"><label className="table-search"><Search size={15}/><input placeholder="Search projects..." value={filter} onChange={e=>setFilter(e.target.value)}/></label><select aria-label="Status filter"><option>All statuses</option><option>On track</option><option>At risk</option><option>Delayed</option></select><select aria-label="Project owner"><option>All owners</option><option>A. Singh</option><option>R. Mehta</option></select><button className="button secondary"><Filter size={14}/> Filters</button><span className="view-label">{filteredProjects.length} projects</span></div><div className="panel project-list-panel"><div className="project-table-wrap"><table><thead><tr><th>PROJECT</th><th>PROJECT ID</th><th>PROJECT MANAGER</th><th>PROGRESS</th><th>OPEN BUGS</th><th>TEST COVERAGE</th><th>STATUS</th><th>UPDATED</th><th></th></tr></thead><tbody>{filteredProjects.map(p=><tr key={p.id} onClick={()=>onSelect("Project workspace")}><td><div className="project-cell"><div className={`project-symbol ${p.color}`}>{p.key[0]}</div><div><strong>{p.name}</strong><small>Web application · {p.key}</small></div></div></td><td>{p.id}</td><td>{p.owner}</td><td><div className="progress-cell"><Progress value={p.progress} tone={p.color}/><span>{p.progress}%</span></div></td><td>{p.bugs}</td><td>{p.coverage}%</td><td><Pill tone={p.status==="On track"?"green":p.status==="At risk"?"amber":"red"}>{p.status}</Pill></td><td>Nov {16-p.progress%8}, 2026</td><td><button className="icon-btn small"><MoreHorizontal size={16}/></button></td></tr>)}</tbody></table></div></div><div className="footer-note"><span>Showing {filteredProjects.length} of 12 projects</span><div className="pager"><button className="icon-btn small"><ChevronLeft size={15}/></button><button className="pager-current">1</button><button className="pager-number">2</button><button className="pager-number">3</button><button className="icon-btn small"><ChevronRight size={15}/></button></div></div></> : null}
  {section==="Requirements" ? <><div className="toolbar panel"><label className="table-search"><Search size={15}/><input placeholder="Search requirements..." value={filter} onChange={e=>setFilter(e.target.value)}/></label><select aria-label="Type"><option>All types</option><option>Functional</option><option>Non-functional</option></select><select aria-label="Status"><option>All statuses</option><option>Approved</option><option>In review</option></select><button className="button secondary"><Filter size={14}/> Filters</button><button className="button secondary">Import</button><button className="button secondary">Export</button></div><div className="panel project-list-panel"><div className="project-table-wrap"><table><thead><tr><th><input aria-label="Select all" type="checkbox"/></th><th>ID</th><th>REQUIREMENT</th><th>TYPE</th><th>PRIORITY</th><th>STATUS</th><th>OWNER</th><th>TRACEABILITY</th></tr></thead><tbody>{requirements.filter(r=>r.title.toLowerCase().includes(filter.toLowerCase())).map(r=><tr key={r.id}><td><input aria-label={`Select ${r.id}`} type="checkbox"/></td><td>{r.id}</td><td><strong>{r.title}</strong></td><td>{r.type}</td><td><Pill tone={r.priority==="High"?"amber":"gray"}>{r.priority}</Pill></td><td><Pill tone={r.status==="Approved"?"green":r.status==="Draft"?"gray":"blue"}>{r.status}</Pill></td><td>{["A. Singh","R. Mehta","P. Shah","D. Kumar","A. Singh"][requirements.indexOf(r)]}</td><td><div className="progress-cell"><Progress value={r.coverage}/><span>{r.coverage}%</span></div></td></tr>)}</tbody></table></div></div></> : null}
@@ -101,11 +155,6 @@ function GenericPage({section,onSelect,onCreate,filter,setFilter,tab,setTab}:{se
  if(section==="Code Quality") return <><div className="quality-summary"><div className="panel quality-score"><div className="score-ring"><strong>8.1</strong><small>/10</small></div><div><Pill tone="green">GOOD</Pill><h2>Quality score</h2><p>+0.6 compared to last analysis</p></div></div>{[{n:"3",label:"Critical",tone:"red"},{n:"7",label:"High",tone:"amber"},{n:"12",label:"Medium",tone:"blue"},{n:"20",label:"Low",tone:"gray"}].map(i=><div className="panel severity-card" key={i.label}><span className={i.tone}>{i.label}</span><strong>{i.n}</strong><small>Findings</small></div>)}</div><div className="panel project-list-panel"><div className="panel-head"><div><h2>Findings</h2><p>Demo analysis · connect an analyzer for live results</p></div><select aria-label="Repository"><option>citizen-portal-backend</option><option>citizen-portal-frontend</option></select></div><div className="project-table-wrap"><table><thead><tr><th>FINDING</th><th>FILE</th><th>SEVERITY</th><th>CATEGORY</th><th>STATUS</th><th>ASSIGNEE</th></tr></thead><tbody>{findings.map(f=><tr key={f.id}><td><strong>{f.title}</strong><small>{f.id}</small></td><td><code>{f.file}:{f.line}</code></td><td><Pill tone={f.severity.toLowerCase()}>{f.severity}</Pill></td><td>{f.category}</td><td><Pill tone="amber">{f.state}</Pill></td><td>Unassigned</td></tr>)}</tbody></table></div></div></>
  if(section==="AI Agent Center") return <><div className="agent-grid">{[{name:"Requirements Agent",desc:"Finds ambiguity and missing acceptance criteria",state:"Active",icon:FileCheck2,project:"Citizen Service Portal",last:"4 min ago"},{name:"Planning Agent",desc:"Surfaces sprint risks and capacity signals",state:"Active",icon:Workflow,project:"E-Commerce Platform",last:"12 min ago"},{name:"Architecture Agent",desc:"Maps components and dependency relationships",state:"Idle",icon:Target,project:"HR Management System",last:"2 hours ago"},{name:"Code Review Agent",desc:"Highlights defects and maintainability concerns",state:"Active",icon:GitPullRequest,project:"Citizen Service Portal",last:"18 min ago"},{name:"Testing Agent",desc:"Suggests test cases and coverage improvements",state:"Active",icon:Check,project:"E-Commerce Platform",last:"31 min ago"},{name:"Security Analysis Agent",desc:"Prioritizes security signals for human review",state:"Review needed",icon:LockKeyhole,project:"Citizen Service Portal",last:"43 min ago"},{name:"Documentation Agent",desc:"Keeps technical references aligned with changes",state:"Active",icon:FileText,project:"HR Management System",last:"1 hour ago"},{name:"DevOps Agent",desc:"Summarizes pipeline health and deployment risks",state:"Idle",icon:Zap,project:"E-Commerce Platform",last:"3 hours ago"}].map((a,i)=><article className="panel agent-card" key={a.name}><div className="agent-top"><div className={`agent-icon agent-${i%4}`}><a.icon size={18}/></div><button className="icon-btn small"><MoreHorizontal size={16}/></button></div><h3>{a.name}</h3><p>{a.desc}</p><div className="agent-meta"><span className={`agent-state ${a.state==="Active"?"active":a.state==="Review needed"?"review":""}`}><i/> {a.state}</span><span>{a.last}</span></div><div className="agent-project">{a.project}</div></article>)}</div><div className="info-callout"><LockKeyhole size={15}/> AI outputs are suggestions. Human approval is required before code, security, or release decisions.</div></>
  if(section==="Traceability") return <><div className="coverage-row"><div className="panel coverage-score"><div className="score-ring"><strong>76%</strong></div><div><h3>Traceability coverage</h3><p>Requirements with end-to-end links</p></div></div><div className="panel coverage-metric"><strong>8</strong><span>Fully traced</span></div><div className="panel coverage-metric"><strong className="amber">3</strong><span>Partially traced</span></div><div className="panel coverage-metric"><strong className="red">2</strong><span>Not traced</span></div></div><div className="panel project-list-panel"><div className="panel-head"><div><h2>Requirements traceability</h2><p>Follow artifacts across the delivery lifecycle</p></div><button className="button secondary">Export matrix</button></div><div className="project-table-wrap"><table className="trace-table"><thead><tr><th>REQUIREMENT</th><th>DESIGN</th><th>TASK</th><th>COMMIT</th><th>TEST CASE</th><th>RESULT</th><th>BUG</th><th>RELEASE</th><th>COVERAGE</th></tr></thead><tbody>{requirements.map((r,i)=><tr key={r.id}><td><strong>{r.id}</strong><small>{r.title}</small></td>{[i===3?"—":"DES-0"+(i+1),"T-33"+(7+i),i===2?"a9b4d1":"c7fae2","TC-00"+(i+1),i===3?"—":"Passed",i===1?"BUG-121":"—","v1.0"].map((v,j)=><td key={j}><span className={v==="—"?"muted":"trace-link"}>{v}</span></td>)}<td><Pill tone={i===3?"red":i===1?"amber":"green"}>{i===3?"Not traced":i===1?"Partial":"Fully traced"}</Pill></td></tr>)}</tbody></table></div></div><section className="panel trace-flow"><h3>Lifecycle relationship</h3><div className="flow-row">{["Requirement","Design","Task","Commit","Test","Release"].map((s,i)=><div className="flow-node" key={s}><span className={i<5?"complete":""}>{i<5?<Check size={13}/>:<PackageCheck size={13}/>}</span><strong>{s}</strong>{i<5&&<ChevronRight size={15}/>}</div>)}</div></section></>
- if(section==="Repositories") return <><div className="connection-grid"><div className="panel connection-card"><div className="provider-icon github">GH</div><div><h3>GitHub</h3><p>Connect an organization or repository</p></div><Pill>Not connected</Pill><button className="button secondary" onClick={()=>setTab("github")}>Connect GitHub</button></div><div className="panel connection-card"><div className="provider-icon gitlab">GL</div><div><h3>GitLab</h3><p>Connect a group or project</p></div><Pill>Not connected</Pill><button className="button secondary" onClick={()=>setTab("gitlab")}>Connect GitLab</button></div></div><div className="panel project-list-panel"><div className="panel-head"><div><h2>Connected repositories <Pill tone="green">3</Pill></h2><p>Demo repositories · external connections require authorization</p></div><div className="heading-actions"><button className="button secondary" onClick={()=>setShowUpload(true)}><Archive size={14}/> Upload ZIP</button><button className="button primary" onClick={()=>setTab("connect") }><Plus size={14}/> Connect repository</button></div></div><div className="project-table-wrap"><table><thead><tr><th>REPOSITORY</th><th>BRANCH</th><th>TYPE</th><th>LAST SYNC</th><th>STATUS</th><th></th></tr></thead><tbody>{[["citizen-portal-frontend","main","Next.js","10 min ago"],["citizen-portal-backend","main","Node.js","15 min ago"],["service-portal-api","develop","Python (FastAPI)","1 hour ago"]].map((r,i)=><tr key={r[0]}><td><div className="project-cell"><div className="repo-symbol"><Code2 size={15}/></div><div><strong>{r[0]}</strong><small>{i===2?"acme-engineering":"acme-corp"}/{r[0]}</small></div></div></td><td><span className="branch-label"><GitBranch size={13}/>{r[1]}</span></td><td>{r[2]}</td><td>{r[3]}</td><td><Pill tone="green">Connected · demo</Pill></td><td><MoreHorizontal size={16}/></td></tr>)}</tbody></table></div></div>{showUpload&&<Modal title="Upload source archive" onClose={()=>setShowUpload(false)}><label className="upload-zone"><input type="file" accept=".zip,application/zip"/><Archive size={22}/><strong>Drop a ZIP file here or browse</strong><span>ZIP archives up to 100 MB</span></label><p className="hint-text">Uploads are a frontend demo. Source archives are not executed in the browser.</p><div className="modal-actions"><button className="button secondary" onClick={()=>setShowUpload(false)}>Cancel</button><button className="button primary" onClick={()=>setShowUpload(false)}>Done</button></div></Modal>}</>
- if(section==="Documents")return <><div className="toolbar panel"><label className="table-search"><Search size={15}/><input placeholder="Search documents..." value={filter} onChange={e=>setFilter(e.target.value)}/></label><select><option>All document types</option><option>Requirements spec</option><option>Design document</option></select><select><option>All statuses</option><option>Approved</option><option>Under review</option></select><button className="button secondary"><Filter size={14}/> Filters</button></div><div className="document-grid">{[{name:"Software Requirements Specification",type:"Requirements",version:"v2.4",status:"Approved",owner:"A. Singh",date:"Nov 12, 2026",icon:FileCheck2},{name:"System Architecture Overview",type:"Architecture",version:"v1.8",status:"Under review",owner:"R. Mehta",date:"Nov 10, 2026",icon:Workflow},{name:"API Integration Guide",type:"Technical documentation",version:"v1.2",status:"Approved",owner:"D. Kumar",date:"Nov 08, 2026",icon:FileCode2},{name:"Sprint 24 Test Plan",type:"Test plan",version:"v1.0",status:"Draft",owner:"P. Shah",date:"Nov 07, 2026",icon:ListChecks},{name:"Release Notes — v1.0",type:"Release notes",version:"v1.0",status:"Approved",owner:"A. Singh",date:"Nov 04, 2026",icon:PackageCheck},{name:"Data Privacy Review",type:"Security",version:"v1.1",status:"Under review",owner:"S. Rao",date:"Nov 02, 2026",icon:LockKeyhole}].filter(d=>d.name.toLowerCase().includes(filter.toLowerCase())).map(d=><article className="panel document-card" key={d.name}><div className="document-top"><div className="doc-icon"><d.icon size={19}/></div><button className="icon-btn small"><MoreHorizontal size={15}/></button></div><h3>{d.name}</h3><p>{d.type}</p><div className="document-footer"><span>{d.version} · {d.owner}</span><Pill tone={d.status==="Approved"?"green":d.status==="Draft"?"gray":"amber"}>{d.status}</Pill></div><small>Updated {d.date}</small></article>)}</div></>
- if(section==="Test Management")return <><div className="subnav"><button className={tab==="Overview"?"selected":""} onClick={()=>setTab("Overview")}>Test cases <Pill>284</Pill></button><button onClick={()=>setTab("Plans")}>Test plans</button><button onClick={()=>setTab("Runs")}>Test runs</button><span className="sprint-velocity">Latest run: Nov 16, 2026</span></div><div className="kpi-grid compact-kpis">{[{label:"Total test cases",value:"284",icon:ListChecks,tone:"blue"},{label:"Passed this run",value:"174",icon:Check,tone:"green"},{label:"Failed",value:"12",icon:Bug,tone:"red"},{label:"Coverage",value:"76%",icon:Target,tone:"violet"}].map(k=><div className="kpi-card compact" key={k.label}><div className={`kpi-icon ${k.tone}`}><k.icon size={17}/></div><span className="kpi-label">{k.label}</span><strong>{k.value}</strong></div>)}</div><div className="panel project-list-panel"><div className="panel-head"><div><h2>Test cases</h2><p>Citizen Service Portal · QA Suite</p></div><button className="button secondary" onClick={()=>setTab("run")}>Run selected tests</button></div><div className="project-table-wrap"><table><thead><tr><th>TEST CASE</th><th>TITLE</th><th>TYPE</th><th>PRIORITY</th><th>LAST RESULT</th><th>REQUIREMENT</th><th>ASSIGNEE</th></tr></thead><tbody>{[["TC-001","User login with valid credentials","Functional","High","Passed","REQ-001","A. Singh"],["TC-002","Login with invalid credentials","Functional","High","Passed","REQ-001","R. Mehta"],["TC-003","Submit service request","Functional","High","Failed","REQ-003","P. Shah"],["TC-004","Attach multiple files","Integration","Medium","Passed","REQ-003","D. Kumar"],["TC-005","Payment flow timeout handling","Integration","High","Not run","REQ-004","S. Rao"]].map(r=><tr key={r[0]}><td>{r[0]}</td><td><strong>{r[1]}</strong></td><td>{r[2]}</td><td><Pill tone={r[3]==="High"?"amber":"gray"}>{r[3]}</Pill></td><td><Pill tone={r[4]==="Passed"?"green":r[4]==="Failed"?"red":"gray"}>{r[4]}</Pill></td><td>{r[5]}</td><td>{r[6]}</td></tr>)}</tbody></table></div></div></>
- if(section==="Bugs & Issues")return <><div className="toolbar panel"><label className="table-search"><Search size={15}/><input placeholder="Search bugs..." value={filter} onChange={e=>setFilter(e.target.value)}/></label><select><option>All statuses</option><option>New</option><option>In progress</option><option>Ready for retest</option></select><select><option>All severities</option><option>Critical</option><option>High</option><option>Medium</option></select><button className="button secondary"><Filter size={14}/> Filters</button><span className="view-label">28 open issues</span></div><div className="panel project-list-panel"><div className="project-table-wrap"><table><thead><tr><th>ISSUE</th><th>SUMMARY</th><th>SEVERITY</th><th>STATUS</th><th>ASSIGNEE</th><th>PROJECT</th><th>UPDATED</th></tr></thead><tbody>{[["BUG-128","Payment request times out after 30 seconds","Critical","In progress","D. Kumar","E-Commerce Platform","12 min ago"],["BUG-124","Profile avatar upload fails for large files","High","Assigned","A. Singh","Citizen Service Portal","1 hour ago"],["BUG-121","Session not cleared on password reset","High","Ready for retest","R. Mehta","Citizen Service Portal","3 hours ago"],["BUG-118","Unhandled null response in profile service","Medium","New","Unassigned","Citizen Service Portal","Yesterday"],["BUG-113","Layout shift on mobile navigation","Low","In progress","P. Shah","Learning Management","Nov 14"]].filter(r=>r[1].toLowerCase().includes(filter.toLowerCase())).map(r=><tr key={r[0]}><td>{r[0]}</td><td><strong>{r[1]}</strong></td><td><Pill tone={r[2].toLowerCase()}>{r[2]}</Pill></td><td><Pill tone={r[3]==="In progress"?"blue":r[3]==="Ready for retest"?"green":"gray"}>{r[3]}</Pill></td><td>{r[4]}</td><td>{r[5]}</td><td>{r[6]}</td></tr>)}</tbody></table></div></div></>
- if(section==="CI/CD Pipelines") return <><div className="pipeline-banner panel"><div><span className="live-dot"/> <strong>Pipeline services operational</strong><p>Sample pipeline activity · connect GitHub Actions or GitLab CI for live status.</p></div><button className="button secondary">Configure provider</button></div><div className="panel project-list-panel"><div className="panel-head"><div><h2>Recent pipeline runs</h2><p>All branches · 3 repositories</p></div><select><option>All repositories</option></select></div>{[["#1842","citizen-portal-frontend","main","c7fae28","Passed","4m 32s","8 min ago"],["#1841","citizen-portal-backend","feature/payment","a9b4d10","Failed","2m 14s","24 min ago"],["#1840","ecommerce-web","release/2.4","4d97aa1","Passed","6m 08s","1 hour ago"]].map((p,i)=><div className="pipeline-run" key={p[0]}><div className={`pipeline-status ${p[4]==="Passed"?"green":"red"}`}>{p[4]==="Passed"?<Check size={14}/>:<X size={14}/>}</div><div className="pipeline-copy"><strong>{p[1]} <span>{p[0]}</span></strong><small>{p[2]} · {p[3]}</small></div><div className="pipeline-stages">{["Checkout","Install","Lint","Build","Tests"].map((s,j)=><span className={i===1&&j===4?"failed":"passed"} key={s}>{j<i+3?<Check size={12}/>:i===1&&j===4?<X size={12}/>:<span/>}{s}</span>)}</div><div className="pipeline-duration">{p[5]}<small>{p[6]}</small></div></div>)}</div></>
  if(section==="Releases")return <><div className="environment-grid">{[{name:"Development",version:"v1.4.0-rc.3",status:"Healthy",tone:"green",time:"Deployed 18 min ago"},{name:"Staging",version:"v1.3.2",status:"Healthy",tone:"green",time:"Deployed 2 hours ago"},{name:"Production",version:"v1.3.1",status:"Approval needed",tone:"amber",time:"Deployed Nov 12, 2026"}].map(e=><div className="panel environment-card" key={e.name}><div className="environment-title"><span className={`env-dot ${e.tone}`}/><h3>{e.name}</h3><MoreHorizontal size={16}/></div><Pill tone={e.tone}>{e.status}</Pill><strong>{e.version}</strong><small>{e.time}</small><button className="text-btn" onClick={()=>setTab(e.name)}>View deployment history <ChevronRight size={13}/></button></div>)}</div><div className="panel project-list-panel"><div className="panel-head"><div><h2>Release readiness</h2><p>v1.4.0 · target Nov 20, 2026</p></div><Pill tone="amber">Needs review</Pill></div><div className="readiness-list">{[["Requirements approved","92% complete",true],["Test pass rate ≥ 85%","87.4%",true],["Critical bugs resolved","1 open",false],["Security review","Pending approval",false],["Release notes","Draft ready",true]].map(r=><div className="readiness-item" key={String(r[0])}><span className={`readiness-icon ${r[2]?"ok":"warn"}`}>{r[2]?<Check size={13}/>:<Clock3 size={13}/>}</span><strong>{r[0]}</strong><span>{r[1]}</span></div>)}</div></div></>
  if(section==="Reports & Analytics")return <><div className="report-filters panel"><label>Date range<select><option>Last 30 days</option><option>Last quarter</option></select></label><label>Project<select><option>All projects</option></select></label><button className="button secondary"><Filter size={14}/> Apply filters</button></div><div className="report-grid">{[{name:"Project status report",desc:"Progress, milestones, and delivery risks",icon:Boxes,tag:"PROJECTS"},{name:"Requirements coverage",desc:"Requirement status and traceability gaps",icon:FileCheck2,tag:"REQUIREMENTS"},{name:"Code quality report",desc:"Quality trends, bugs, and vulnerabilities",icon:ShieldCheck,tag:"QUALITY"},{name:"Test execution report",desc:"Pass rates and coverage by test suite",icon:ListChecks,tag:"TESTING"},{name:"Release readiness",desc:"Go / no-go criteria across environments",icon:PackageCheck,tag:"DELIVERY"},{name:"Team performance",desc:"Capacity, throughput, and sprint trends",icon:Users,tag:"TEAM"}].map(r=><article className="panel report-card" key={r.name}><div className="doc-icon"><r.icon size={19}/></div><Pill tone="blue">{r.tag}</Pill><h3>{r.name}</h3><p>{r.desc}</p><div className="report-actions"><button className="text-btn" onClick={()=>setTab(r.name)}>Preview report <ChevronRight size={13}/></button><button className="icon-btn small" aria-label="Export report"><ArrowDownRight size={15}/></button></div></article>)}</div><div className="info-callout"><FileText size={15}/> Reports use workspace demo data. Export controls are presentational until a reporting service is connected.</div></>
  if(section==="Integrations")return <div className="integration-grid">{[{name:"GitHub",desc:"Source control and pull requests",connected:3,icon:"GH"},{name:"GitLab",desc:"Repositories and CI pipelines",connected:0,icon:"GL"},{name:"SonarQube",desc:"Static analysis and quality gates",connected:0,icon:"SQ"},{name:"Semgrep",desc:"Code security scanning",connected:0,icon:"S"},{name:"Playwright",desc:"Browser test automation",connected:0,icon:"PW"},{name:"GitHub Actions",desc:"Build and deployment workflows",connected:0,icon:"GA"},{name:"Slack",desc:"Team notifications and alerts",connected:0,icon:"SL"},{name:"Email",desc:"Workspace notification delivery",connected:0,icon:"EM"}].map(i=><article className="panel integration-card" key={i.name}><div className="integration-top"><div className="provider-icon">{i.icon}</div><Pill tone={i.connected?"green":"gray"}>{i.connected?"Connected · demo":"Not connected"}</Pill></div><h3>{i.name}</h3><p>{i.desc}</p><div className="integration-bottom"><small>{i.connected?`${i.connected} repositories linked`:"Requires authorization"}</small><button className="button secondary" onClick={()=>setTab(i.name)}>{i.connected?"Manage":"Configure"}</button></div></article>)}</div>
@@ -117,13 +166,526 @@ function GenericPage({section,onSelect,onCreate,filter,setFilter,tab,setTab}:{se
  return <><div className="toolbar panel"><label className="table-search"><Search size={15}/><input placeholder={`Search ${section.toLowerCase()}...`} value={filter} onChange={e=>setFilter(e.target.value)}/></label><select><option>All projects</option></select><button className="button secondary"><Filter size={14}/> Filters</button><span className="view-label">Updated just now</span></div><div className="panel project-list-panel"><div className="panel-head"><div><h2>{panelTitle}</h2><p>{section === "Repositories" ? "Connect source control and inspect repository health." : section === "Notifications" ? "Stay on top of changes that need your attention." : section === "My Work" ? "Prioritize your assigned engineering work." : "A clear view of your engineering workspace."}</p></div><button className="text-btn" onClick={()=>setView(view==="List"?"Grid":"List")}>{view==="List"?"Grid view":"List view"}</button></div><div className="project-table-wrap"><table><thead><tr><th>NAME</th><th>DETAILS</th><th>OWNER</th><th>UPDATED</th><th>STATUS</th><th></th></tr></thead><tbody>{[{name:"Citizen Service Portal",detail:"Unified services for citizens · PRJ-001",owner:"A. Singh",date:"12 min ago",state:"Active"},{name:"E-Commerce Platform",detail:"Marketplace and checkout · PRJ-002",owner:"R. Mehta",date:"38 min ago",state:"In review"},{name:"HR Management System",detail:"Employee operations · PRJ-003",owner:"D. Kumar",date:"2 hours ago",state:"Active"},{name:"Learning Management",detail:"Course delivery platform · PRJ-004",owner:"P. Shah",date:"Yesterday",state:"Needs review"}].filter(r=>r.name.toLowerCase().includes(filter.toLowerCase())||r.detail.toLowerCase().includes(filter.toLowerCase())).map(r=><tr key={r.name} onClick={()=>onSelect("Project workspace")}><td><div className="project-cell"><div className="project-symbol blue">{r.name[0]}</div><strong>{section==="AI Agent Center"?"Requirements Agent":section==="Reports & Analytics"?"Project status report":r.name}</strong></div></td><td>{section==="AI Agent Center"?"Analyzes requirements for gaps and ambiguity":r.detail}</td><td>{r.owner}</td><td>{r.date}</td><td><Pill tone={r.state==="Active"?"green":r.state==="Needs review"?"amber":"blue"}>{r.state}</Pill></td><td><button className="icon-btn small"><MoreHorizontal size={15}/></button></td></tr>)}</tbody></table></div><div className="generic-cards">{section==="AI Agent Center"&&["Requirements Agent","Planning Agent","Architecture Agent","Code Review Agent"].map((a,i)=><div className="generic-item" key={a}><div className={`agent-icon agent-${i}`}><Bot size={17}/></div><strong>{a}</strong><Pill tone="green">Active</Pill><small>Last execution · 12 min ago</small></div>)}</div></div><div className="info-callout"><Sparkles size={15}/> Demo workspace data. Connect an integration to enable live synchronization and execution.</div></>
 }
 
+function LiveDashboard({ onSelect, userName }: { onSelect: (value: string) => void; userName: string }) {
+  const [repositories, setRepositories] = useState<RepositoryRecord[]>([])
+  const [runs, setRuns] = useState<VerificationRun[]>([])
+  const [findings, setFindings] = useState<FindingRecord[]>([])
+  const [error, setError] = useState("")
+
+  useEffect(() => {
+    let active = true
+    const load = async () => {
+      try {
+        const responses = await Promise.all(["/api/repositories", "/api/verifications", "/api/findings"].map(url => fetch(url, { cache: "no-store" })))
+        const data = await Promise.all(responses.map(response => response.json()))
+        const failed = responses.findIndex(response => !response.ok)
+        if (failed >= 0) throw new Error(data[failed].error || "Could not load live workspace data.")
+        if (active) {
+          setRepositories(data[0].repositories as RepositoryRecord[])
+          setRuns(data[1].verifications as VerificationRun[])
+          setFindings(data[2].findings as FindingRecord[])
+          setError("")
+        }
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : "Could not load live workspace data.")
+      }
+    }
+    void load()
+    const timer = window.setInterval(() => void load(), 10000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [])
+
+  const activeRuns = runs.filter(run => run.status === "queued" || run.status === "running").length
+  const completedRuns = runs.filter(run => run.status === "completed")
+  const openFindings = findings.filter(finding => finding.state !== "Resolved")
+  const latestScore = completedRuns[0]?.summary?.qualityScore
+  const today = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(new Date()).toUpperCase()
+  const latestRunByRepository = new Map<string, VerificationRun>()
+  for (const run of runs) if (!latestRunByRepository.has(run.repositoryId)) latestRunByRepository.set(run.repositoryId, run)
+
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">{today} <span className="live-dot"/> LIVE WORKSPACE</div><h1>Good morning, {userName.split(/\s+/)[0]} <span className="wave">—</span></h1><p>Current source connections and verification activity from your SDLM workspace.</p></div><div className="heading-actions"><button className="button secondary" onClick={() => onSelect("Repositories")}><GitBranch size={14}/> Repositories</button><button className="button primary" onClick={() => onSelect("Verification Center")}><ShieldCheck size={15}/> Start verification</button></div></div>
+    {error && <div className="repo-alert error" role="alert">{error}</div>}
+    <div className="kpi-grid">{[
+      { label: "Connected repositories", value: repositories.length, icon: GitBranch, tone: "blue", target: "Repositories" },
+      { label: "Saved verification runs", value: runs.length, icon: ShieldCheck, tone: "green", target: "Verification Center" },
+      { label: "Active scans", value: activeRuns, icon: Activity, tone: "violet", target: "Verification Center" },
+      { label: "Open findings", value: openFindings.length, icon: AlertTriangle, tone: "amber", target: "Bugs & Issues" },
+      { label: "Critical findings", value: openFindings.filter(finding => finding.severity === "Critical").length, icon: Bug, tone: "red", target: "Bugs & Issues" },
+      { label: "Latest quality score", value: latestScore === undefined ? "—" : `${latestScore} / 10`, icon: Check, tone: "cyan", target: "Code Quality" },
+    ].map(item => <button className="kpi-card" key={item.label} onClick={() => onSelect(item.target)}><div className={`kpi-icon ${item.tone}`}><item.icon size={17}/></div><span className="kpi-label">{item.label}<ChevronRight size={14}/></span><strong>{item.value}</strong><small>{item.label === "Latest quality score" ? "From the latest completed scan" : "Live workspace record"}</small></button>)}</div>
+    <div className="dashboard-grid">
+      <section className="panel project-panel"><div className="panel-head"><div><h2>Connected repositories</h2><p>Provider metadata and latest verification status</p></div><button className="text-btn" onClick={() => onSelect("Repositories")}>Manage repositories <ChevronRight size={14}/></button></div>{repositories.length ? <div className="project-table-wrap"><table><thead><tr><th>REPOSITORY</th><th>BRANCH</th><th>LANGUAGE</th><th>LAST PUSHED</th><th>QUALITY</th><th>STATUS</th></tr></thead><tbody>{repositories.slice(0, 6).map(repo => { const run = latestRunByRepository.get(repo.id); return <tr key={repo.id}><td><div className="project-cell"><div className={`provider-icon ${repo.provider}`}>{repo.provider === "github" ? "GH" : "GL"}</div><div><strong>{repo.fullName}</strong><small>{repo.visibility} · {repo.stars} stars</small></div></div></td><td><span className="branch-label"><GitBranch size={13}/>{repo.defaultBranch}</span></td><td>{repo.language || "—"}</td><td>{new Date(repo.updatedAt).toLocaleDateString()}</td><td>{run?.summary?.qualityScore === undefined ? "—" : `${run.summary.qualityScore} / 10`}</td><td><Pill tone={!run ? "gray" : run.status === "completed" ? "green" : run.status === "failed" ? "red" : "blue"}>{run?.status ?? "Not verified"}</Pill></td></tr> })}</tbody></table></div> : <div className="repository-empty"><GitBranch size={22}/><strong>No repositories connected</strong><span>Connect a provider repository to start receiving real workspace data.</span><button className="button secondary" onClick={() => onSelect("Repositories")}>Connect repository</button></div>}</section>
+      <section className="panel chart-panel"><div className="panel-head"><div><h2>Verification activity</h2><p>Latest saved run stages</p></div><button className="text-btn" onClick={() => onSelect("Verification Center")}>View history <ChevronRight size={14}/></button></div>{runs.length ? runs.slice(0, 5).map(run => <div className="activity-item" key={run.id}><div className={`activity-icon ${run.status === "completed" ? "green" : run.status === "failed" ? "red" : "blue"}`}><ShieldCheck size={15}/></div><div className="activity-copy"><strong>{run.repositoryName}</strong><small>{run.status === "completed" ? `${run.summary?.scannedFiles ?? 0} files · ${run.commitSha?.slice(0, 10) ?? "commit"}` : run.stage}</small>{(run.status === "running" || run.status === "queued") && <Progress value={run.progress}/>}</div><Pill tone={run.status === "completed" ? "green" : run.status === "failed" ? "red" : "blue"}>{run.status === "running" || run.status === "queued" ? `${run.progress}%` : run.status}</Pill></div>) : <div className="repository-empty">No verification runs yet.</div>}</section>
+      <section className="panel tasks-panel"><div className="panel-head"><div><h2>Latest findings</h2><p>Evidence from saved repository commits</p></div><button className="text-btn" onClick={() => onSelect("Code Quality")}>Review findings <ChevronRight size={14}/></button></div>{findings.length ? findings.slice(0, 5).map(finding => <div className="finding-row" key={finding.id}><Pill tone={finding.severity.toLowerCase()}>{finding.severity}</Pill><div><strong>{finding.title}</strong><small>{finding.repositoryName} · {sourceLink(finding) ? <a href={sourceLink(finding)!} target="_blank" rel="noreferrer">{finding.filePath}{finding.lineNumber ? `:${finding.lineNumber}` : ""}</a> : finding.category}</small></div><Pill tone={finding.state === "Resolved" ? "green" : "amber"}>{finding.state}</Pill></div>) : <div className="repository-empty">Findings will appear after the first completed verification.</div>}</section>
+      <section className="panel ai-panel"><div className="panel-head"><div><h2>Workspace sources</h2><p>Provider connections currently linked to SDLM</p></div><button className="text-btn" onClick={() => onSelect("Integrations")}>Manage integrations <ChevronRight size={14}/></button></div>{(["github", "gitlab"] as const).map(provider => { const count = repositories.filter(repo => repo.provider === provider).length; return <div className="source-status" key={provider}><span className={`env-dot ${count ? "green" : ""}`}/><strong>{provider === "github" ? "GitHub" : "GitLab"}</strong><small>{count ? `${count} repositories connected` : "No repositories connected"}</small></div> })}</section>
+    </div>
+    <div className="footer-note"><span><span className="live-dot"/> Data loaded from SDLM APIs</span><span>Refreshes every 10 seconds <span className="footer-divider">·</span> SDLM</span></div>
+  </>
+}
+
+function IntegrationsPage() {
+  const [repositories, setRepositories] = useState<RepositoryRecord[]>([])
+  const [error, setError] = useState("")
+  useEffect(() => { fetch("/api/repositories", { cache: "no-store" }).then(async response => { const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not load repository connections."); setRepositories(result.repositories as RepositoryRecord[]) }).catch(cause => setError(cause instanceof Error ? cause.message : "Could not load repository connections.")) }, [])
+  return <><div className="page-heading"><div><div className="eyebrow">ENGINEERING WORKSPACE <span className="eyebrow-dot">/</span> INTEGRATIONS</div><h1>Integrations</h1><p>Live repository provider connections for this account.</p></div></div>{error && <div className="repo-alert error" role="alert">{error}</div>}<div className="connection-grid">{(["github", "gitlab"] as const).map(provider => { const linked = repositories.filter(repo => repo.provider === provider); return <article className="panel connection-card" key={provider}><div className={`provider-icon ${provider}`}>{provider === "github" ? "GH" : "GL"}</div><div><h3>{provider === "github" ? "GitHub" : "GitLab"}</h3><p>Repository metadata and commit source access</p></div><Pill tone={linked.length ? "green" : "gray"}>{linked.length ? "Connected" : "Not connected"}</Pill><small>{linked.length ? `${linked.length} ${linked.length === 1 ? "repository" : "repositories"} linked` : "Connect a repository to enable this provider"}</small></article> })}</div><div className="info-callout"><LockKeyhole size={15}/> GitHub and GitLab tokens are encrypted in the SDLM database. Other engineering integrations are not configured.</div></>
+}
+
+function ReportsPage({ onSelect }: { onSelect: (value: string) => void }) {
+  const [repositories, setRepositories] = useState<RepositoryRecord[]>([])
+  const [runs, setRuns] = useState<VerificationRun[]>([])
+  const [findings, setFindings] = useState<FindingRecord[]>([])
+  const [lifecycle, setLifecycle] = useState<{ requirements: { id: string; key: string; title: string; status: string; linkCount: number; testCount: number; approvedTestCount: number; designLinkCount: number; codeLinkCount: number }[]; documents: { id: string; title: string; currentRevision: number }[]; testCases: { id: string; status: string }[] }>({ requirements: [], documents: [], testCases: [] })
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState("")
+
+  useEffect(() => {
+    let active = true
+    const load = async () => {
+      try {
+        const urls = ["/api/repositories", "/api/verifications", "/api/findings", "/api/engineering"]
+        const responses = await Promise.all(urls.map(url => fetch(url, { cache: "no-store" })))
+        const data = await Promise.all(responses.map(response => response.json()))
+        const failed = responses.findIndex(response => !response.ok)
+        if (failed >= 0) throw new Error(data[failed].error || "Could not load report data.")
+        if (!active) return
+        setRepositories(data[0].repositories as RepositoryRecord[])
+        setRuns(data[1].verifications as VerificationRun[])
+        setFindings(data[2].findings as FindingRecord[])
+        setLifecycle({ requirements: data[3].requirements ?? [], documents: data[3].documents ?? [], testCases: data[3].testCases ?? [] })
+        setError("")
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : "Could not load report data.")
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
+    return () => { active = false }
+  }, [])
+
+  const exportReport = () => {
+    const quote = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`
+    const rows = [
+      ["Record type", "Repository", "Commit", "Status", "Score", "Severity", "Finding", "File", "Line", "State", "Evidence"],
+      ...runs.map(run => ["Verification", run.repositoryName, run.commitSha ?? "", run.status, run.summary?.qualityScore ?? "", "", "", "", "", "", run.stage]),
+      ...findings.map(finding => ["Finding", finding.repositoryName, finding.commitSha, "Completed", "", finding.severity, finding.title, finding.filePath ?? "", finding.lineNumber ?? "", finding.state, finding.evidence ?? finding.detail]),
+      ...lifecycle.requirements.map(requirement => ["Requirement", "", "", requirement.status, "", "", `${requirement.key} ${requirement.title}`, "", "", `${requirement.linkCount} links · ${requirement.approvedTestCount}/${requirement.testCount} approved tests`, ""]),
+      ...lifecycle.testCases.map(testCase => ["Test case", "", "", testCase.status, "", "", testCase.id, "", "", "Review state", "Execution is not recorded by this report"]),
+    ]
+    const csv = rows.map(row => row.map(quote).join(",")).join("\r\n")
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }))
+    const anchor = document.createElement("a")
+    anchor.href = url
+    anchor.download = `sdlm-verification-report-${new Date().toISOString().slice(0, 10)}.csv`
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const completedRuns = runs.filter(run => run.status === "completed")
+  const activeRuns = runs.filter(run => run.status === "queued" || run.status === "running")
+  const latestScores = completedRuns.map(run => run.summary?.qualityScore).filter((score): score is number => typeof score === "number")
+  const averageScore = latestScores.length ? (latestScores.reduce((sum, score) => sum + score, 0) / latestScores.length).toFixed(1) : "—"
+  const criticalOrHigh = findings.filter(finding => finding.severity === "Critical" || finding.severity === "High").length
+  const linkedRequirements = lifecycle.requirements.filter(requirement => requirement.designLinkCount > 0 && requirement.approvedTestCount > 0 && requirement.codeLinkCount > 0).length
+  const traceCoverage = lifecycle.requirements.length ? `${Math.round(linkedRequirements / lifecycle.requirements.length * 100)}%` : "—"
+
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">ENGINEERING WORKSPACE <span className="eyebrow-dot">/</span> REPORTS</div><h1>Reports &amp; analytics</h1><p>Live verification history and evidence from connected repository commits.</p></div><div className="heading-actions"><button className="button secondary" onClick={() => onSelect("Verification Center")}><ShieldCheck size={14}/> Verification center</button><button className="button primary" onClick={exportReport} disabled={loading}><Archive size={14}/> Export CSV</button></div></div>
+    {error && <div className="repo-alert error" role="alert">{error}</div>}
+    <div className="kpi-grid compact-kpis">
+      {[{ label: "Connected repositories", value: repositories.length, tone: "blue", icon: GitBranch }, { label: "Completed verifications", value: completedRuns.length, tone: "green", icon: Check }, { label: "Runs in progress", value: activeRuns.length, tone: "violet", icon: Activity }, { label: "Average quality score", value: averageScore === "—" ? averageScore : `${averageScore} / 10`, tone: "cyan", icon: ShieldCheck }, { label: "Latest findings", value: findings.length, tone: "amber", icon: AlertTriangle }, { label: "Critical / high", value: criticalOrHigh, tone: "red", icon: Bug }, { label: "Requirements", value: lifecycle.requirements.length, tone: "blue", icon: FileCheck2 }, { label: "Trace coverage", value: traceCoverage, tone: "green", icon: GitCommitHorizontal }].map(item => <div className="kpi-card compact" key={item.label}><div className={`kpi-icon ${item.tone}`}><item.icon size={17}/></div><span className="kpi-label">{item.label}</span><strong>{item.value}</strong></div>)}
+    </div>
+    <div className="panel project-list-panel"><div className="panel-head"><div><h2>Verification report</h2><p>Queued, running, completed, and failed runs with commit-level provenance</p></div></div>{loading ? <div className="repository-empty">Loading report data…</div> : runs.length ? <div className="project-table-wrap"><table><thead><tr><th>REPOSITORY / COMMIT</th><th>CREATED</th><th>PROGRESS</th><th>QUALITY</th><th>FINDINGS</th><th>STATUS</th></tr></thead><tbody>{runs.map(run => <tr key={run.id}><td><strong>{run.repositoryName}</strong><small><code>{run.commitSha?.slice(0, 12) ?? "Commit pending"}</code></small></td><td>{new Date(run.createdAt).toLocaleString()}</td><td><div className="progress-cell"><Progress value={run.progress}/><span>{run.progress}%</span></div><small>{run.stage}</small></td><td>{run.summary?.qualityScore === undefined ? "—" : `${run.summary.qualityScore} / 10`}</td><td>{Object.values(run.summary?.findings ?? {}).reduce((sum, value) => sum + value, 0)}</td><td><Pill tone={run.status === "completed" ? "green" : run.status === "failed" ? "red" : "blue"}>{run.status}</Pill></td></tr>)}</tbody></table></div> : <div className="repository-empty"><Archive size={22}/><strong>No report data yet</strong><span>Run verification on a connected repository to create report evidence.</span><button className="button secondary" onClick={() => onSelect("Verification Center")}>Start verification</button></div>}</div>
+    <div className="panel project-list-panel"><div className="panel-head"><div><h2>Latest verified findings</h2><p>These are the latest completed scan results per repository; source links open the exact provider commit and line.</p></div><button className="text-btn" onClick={() => onSelect("Code Quality")}>Open Code Quality <ChevronRight size={14}/></button></div>{findings.length ? findings.map(finding => <div className="evidence-row" key={finding.id}><Pill tone={finding.severity.toLowerCase()}>{finding.severity}</Pill><div className="evidence-main"><strong>{finding.title}</strong><p>{finding.repositoryName} · {finding.category} · commit {finding.commitSha.slice(0, 10)}</p><small>{finding.detail}</small>{finding.filePath && sourceLink(finding) ? <a className="finding-source-link" href={sourceLink(finding)!} target="_blank" rel="noreferrer">{finding.filePath}{finding.lineNumber ? `:${finding.lineNumber}` : ""}</a> : <code>Repository-level check</code>}{finding.evidence && <code>{finding.evidence}</code>}</div><Pill tone={finding.state === "Resolved" ? "green" : "amber"}>{finding.state}</Pill></div>) : !loading && <div className="repository-empty">No findings in the latest completed repository scans.</div>}</div>
+    <div className="panel project-list-panel"><div className="panel-head"><div><h2>Requirements and verification gaps</h2><p>Counts are derived from saved requirement links and review state. Test execution has not been integrated.</p></div><button className="text-btn" onClick={() => onSelect("Traceability")}>Open traceability <ChevronRight size={14}/></button></div>{lifecycle.requirements.length ? lifecycle.requirements.map(requirement => <div className="evidence-row" key={requirement.id}><Pill tone={requirement.linkCount ? "green" : "red"}>{requirement.linkCount ? "Linked" : "Gap"}</Pill><div className="evidence-main"><strong>{requirement.key} · {requirement.title}</strong><p>Status: {requirement.status} · {requirement.linkCount} evidence links · {requirement.approvedTestCount}/{requirement.testCount} approved tests</p></div><Pill tone={requirement.status === "approved" ? "green" : "amber"}>{requirement.status}</Pill></div>) : <div className="repository-empty">No saved requirements yet.</div>}</div>
+    <div className="info-callout"><LockKeyhole size={15}/> Reports reflect persisted SDLM data. Quality scores are static-analysis heuristics; test cases are proposals until reviewed and executed. Builds and dependency audits are not included.</div>
+  </>
+}
+
+function VerificationCenter({ onSelect }: { onSelect: (value: string) => void }) {
+  const [repositories, setRepositories] = useState<RepositoryRecord[]>([])
+  const [runs, setRuns] = useState<VerificationRun[]>([])
+  const [selectedRun, setSelectedRun] = useState<VerificationRun | null>(null)
+  const [findings, setFindings] = useState<FindingRecord[]>([])
+  const [repositoryId, setRepositoryId] = useState("")
+  const [loading, setLoading] = useState(true)
+  const [starting, setStarting] = useState(false)
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+
+  const refresh = async () => {
+    const [repoResponse, runResponse] = await Promise.all([
+      fetch("/api/repositories", { cache: "no-store" }),
+      fetch("/api/verifications", { cache: "no-store" }),
+    ])
+    const repoData = await repoResponse.json()
+    const runData = await runResponse.json()
+    if (!repoResponse.ok) throw new Error(repoData.error || "Could not load connected repositories.")
+    if (!runResponse.ok) throw new Error(runData.error || "Could not load verification history.")
+    setRepositories(repoData.repositories as RepositoryRecord[])
+    const refreshedRuns = runData.verifications as VerificationRun[]
+    setRuns(refreshedRuns)
+    setSelectedRun(current => current ? refreshedRuns.find(run => run.id === current.id) ?? current : null)
+    setRepositoryId(current => current || repoData.repositories[0]?.id || "")
+  }
+
+  useEffect(() => {
+    let active = true
+    const load = async () => {
+      try {
+        await refresh()
+        if (active) setError("")
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : "Could not load verification data.")
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
+    const timer = window.setInterval(() => { void load() }, 2500)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [])
+
+  useEffect(() => {
+    if (!selectedRun) { setFindings([]); return }
+    let active = true
+    if (selectedRun.status !== "completed") { setFindings([]); return }
+    fetch(`/api/findings?runId=${encodeURIComponent(selectedRun.id)}`, { cache: "no-store" })
+      .then(async response => { const result = await response.json(); if (!response.ok) throw new Error(result.error || "Could not load finding evidence."); return result.findings as FindingRecord[] })
+      .then(result => { if (active) setFindings(result) })
+      .catch(cause => { if (active) setError(cause instanceof Error ? cause.message : "Could not load finding evidence.") })
+    return () => { active = false }
+  }, [selectedRun?.id, selectedRun?.status])
+
+  const start = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!repositoryId) { setError("Connect a repository before starting verification."); return }
+    setStarting(true); setError(""); setNotice("")
+    try {
+      const response = await fetch("/api/verifications", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repositoryId }) })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || "Could not start verification.")
+      setNotice(result.alreadyRunning ? "A verification is already running for this repository." : "Verification queued. Source acquisition and checks will appear below.")
+      await refresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not start verification.")
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  const openRun = async (run: VerificationRun) => {
+    setSelectedRun(run)
+  }
+
+  const latestCompletedRun = runs.find(run => run.status === "completed")
+  const totalFindings = Object.values(latestCompletedRun?.summary?.findings ?? {}).reduce((count, value) => count + value, 0)
+  const latestScore = latestCompletedRun?.summary?.qualityScore
+
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">ENGINEERING WORKSPACE <span className="eyebrow-dot">/</span> VERIFY &amp; SHIP</div><h1>Verification center</h1><p>Capture a provider commit, scan its source snapshot, and review evidence tied to exact files and lines.</p></div></div>
+    <form className="panel verification-launch" onSubmit={start}>
+      <div><div className="kpi-icon blue"><ShieldCheck size={17}/></div><h2>Verify a repository commit</h2><p>SDLM stores a source snapshot by commit SHA. Repository code and build scripts are never executed.</p></div>
+      <label className="field-label">Connected repository<select value={repositoryId} onChange={event => setRepositoryId(event.target.value)} disabled={!repositories.length}><option value="">{repositories.length ? "Choose a repository" : "No repositories connected"}</option>{repositories.map(repo => <option value={repo.id} key={repo.id}>{repo.fullName} · {repo.defaultBranch}</option>)}</select></label>
+      <button className="button primary" disabled={starting || !repositories.length}><ShieldCheck size={15}/>{starting ? "Queueing…" : "Start verification"}</button>
+    </form>
+    {error && <div className="repo-alert error" role="alert">{error}</div>}
+    {notice && <div className="repo-alert success" role="status">{notice}</div>}
+    <div className="kpi-grid compact-kpis"><div className="kpi-card compact"><div className="kpi-icon blue"><ShieldCheck size={17}/></div><span className="kpi-label">Saved verification runs</span><strong>{runs.length}</strong></div><div className="kpi-card compact"><div className="kpi-icon green"><Activity size={17}/></div><span className="kpi-label">Latest quality score</span><strong>{latestScore === undefined ? "—" : `${latestScore} / 10`}</strong></div><div className="kpi-card compact"><div className="kpi-icon amber"><AlertTriangle size={17}/></div><span className="kpi-label">Findings in latest scan</span><strong>{totalFindings}</strong></div><div className="kpi-card compact"><div className="kpi-icon violet"><Check size={17}/></div><span className="kpi-label">Execution policy</span><strong>Static only</strong></div></div>
+    <div className="panel project-list-panel"><div className="panel-head"><div><h2>Verification history</h2><p>Progress, commit identity, and findings are saved in your SDLM workspace.</p></div></div>{loading ? <div className="repository-empty">Loading verification history…</div> : runs.length === 0 ? <div className="repository-empty"><ShieldCheck size={22}/><strong>No verifications yet</strong><span>Choose a connected repository above to capture its current commit and begin a scan.</span></div> : <div className="project-table-wrap"><table><thead><tr><th>REPOSITORY / COMMIT</th><th>CREATED</th><th>PROGRESS</th><th>QUALITY</th><th>FINDINGS</th><th>STATUS</th></tr></thead><tbody>{runs.map(run => <tr key={run.id} className="clickable-row" onClick={() => void openRun(run)}><td><strong>{run.repositoryName}</strong><small>{run.commitSha ? run.commitSha.slice(0, 12) : run.branch || "Commit pending"}</small></td><td>{new Date(run.createdAt).toLocaleString()}</td><td><div className="progress-cell"><Progress value={run.progress}/><span>{run.progress}%</span></div><small>{run.stage}</small></td><td>{run.summary?.qualityScore === undefined ? "—" : `${run.summary.qualityScore} / 10`}</td><td>{Object.values(run.summary?.findings ?? {}).reduce((sum, value) => sum + value, 0)}</td><td><Pill tone={run.status === "completed" ? "green" : run.status === "failed" ? "red" : "blue"}>{run.status}</Pill></td></tr>)}</tbody></table></div>}</div>
+    {selectedRun && <div className="panel project-list-panel"><div className="panel-head"><div><h2>Evidence · {selectedRun.repositoryName}</h2><p>Commit {selectedRun.commitSha ?? "pending"} · {selectedRun.summary?.scannedFiles ?? 0} source files inspected{selectedRun.summary?.omittedFiles ? ` · ${selectedRun.summary.omittedFiles} source files omitted by snapshot limits` : ""}{selectedRun.summary?.treeTruncated ? " · provider tree was truncated" : ""}</p></div><button className="text-btn" onClick={() => onSelect("Code Quality")}>Open Code Quality <ChevronRight size={14}/></button></div>{selectedRun.error && <div className="repo-alert error">{selectedRun.error}</div>}{selectedRun.summary?.inspectionMode && <p className="hint-text">{selectedRun.summary.inspectionMode}</p>}{findings.length ? findings.map(finding => <div className="evidence-row" key={finding.id}><Pill tone={finding.severity.toLowerCase()}>{finding.severity}</Pill><div><strong>{finding.title}</strong><p>{finding.detail}</p><small>{finding.filePath ? <a href={sourceLink(finding) ?? undefined} target="_blank" rel="noreferrer">{finding.filePath}{finding.lineNumber ? `:${finding.lineNumber}` : ""}</a> : "Repository-level check"}{finding.evidence ? ` · ${finding.evidence}` : ""}</small></div></div>) : <div className="repository-empty">{selectedRun.status === "completed" ? "No findings were produced by this scan." : "Evidence will appear when the analysis reaches the finding stage."}</div>}</div>}
+  </>
+}
+
+function FindingModules({ section, onSelect }: { section: string; onSelect: (value: string) => void }) {
+  const [findings, setFindings] = useState<FindingRecord[]>([])
+  const [runs, setRuns] = useState<VerificationRun[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState("")
+  const isTraceability = section === "Traceability"
+  const isBugs = section === "Bugs & Issues"
+
+  useEffect(() => {
+    let active = true
+    const load = async () => {
+      try {
+        const response = await fetch(isTraceability ? "/api/verifications" : "/api/findings", { cache: "no-store" })
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error || "Could not load verification data.")
+        if (active) {
+          if (isTraceability) setRuns(result.verifications as VerificationRun[])
+          else setFindings(result.findings as FindingRecord[])
+          setError("")
+        }
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : "Could not load verification data.")
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+    void load()
+    return () => { active = false }
+  }, [isTraceability])
+
+  const updateState = async (finding: FindingRecord, state: FindingRecord["state"]) => {
+    setFindings(current => current.map(item => item.id === finding.id ? { ...item, state } : item))
+    try {
+      const response = await fetch(`/api/findings/${encodeURIComponent(finding.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state }) })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || "Could not update finding state.")
+      setError("")
+    } catch (cause) {
+      setFindings(current => current.map(item => item.id === finding.id ? { ...item, state: finding.state } : item))
+      setError(cause instanceof Error ? cause.message : "Could not update finding state.")
+    }
+  }
+
+  const title = isTraceability ? "Repository traceability" : isBugs ? "Detected issues" : "Code quality findings"
+  const completedRuns = runs.filter(run => run.status === "completed")
+  const latestScore = runs.find(run => run.status === "completed")?.summary?.qualityScore
+  const severities = ["Critical", "High", "Medium", "Low", "Info"] as const
+
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">ENGINEERING WORKSPACE <span className="eyebrow-dot">/</span> {section.toUpperCase()}</div><h1>{isTraceability ? "Source traceability" : isBugs ? "Detected issues" : "Code quality & security"}</h1><p>{isTraceability ? "Follow the provider commit through the saved source snapshot, verification run, and evidence." : "Review scan findings with repository, commit, file, line, and redacted evidence."}</p></div><button className="button secondary" onClick={() => onSelect("Verification Center")}><ShieldCheck size={14}/> Verification center</button></div>
+    {error && <div className="repo-alert error" role="alert">{error}</div>}
+    {isTraceability ? <div className="panel project-list-panel"><div className="panel-head"><div><h2>{title}</h2><p>Every completed row links a repository branch to an immutable commit, archive, scan, and result.</p></div></div>{loading ? <div className="repository-empty">Loading traceability…</div> : completedRuns.length ? <div className="project-table-wrap"><table><thead><tr><th>REPOSITORY</th><th>BRANCH</th><th>COMMIT</th><th>SNAPSHOT</th><th>SCAN</th><th>RESULT</th></tr></thead><tbody>{completedRuns.map(run => <tr key={run.id}><td><strong>{run.repositoryName}</strong></td><td>{run.branch || "—"}</td><td><code>{run.commitSha?.slice(0, 12) || "—"}</code></td><td><code>{run.snapshotId?.slice(0, 8) || "—"}</code></td><td><button className="text-btn" onClick={() => onSelect("Verification Center")}>Open verification <ChevronRight size={13}/></button></td><td>{run.summary?.scannedFiles ?? 0} files · {Object.values(run.summary?.findings ?? {}).reduce((sum, value) => sum + value, 0)} findings</td></tr>)}</tbody></table></div> : <div className="repository-empty"><GitCommitHorizontal size={22}/><strong>No source trace links yet</strong><span>Run a repository verification to establish commit-to-evidence traceability.</span><button className="button secondary" onClick={() => onSelect("Verification Center")}>Start verification</button></div>}</div> : <>
+      {!isBugs && <div className="quality-summary"><div className="panel quality-score"><div className="score-ring"><strong>{latestScore === undefined ? "—" : latestScore}</strong><small>/10</small></div><div><Pill tone={latestScore === undefined ? "gray" : latestScore >= 8 ? "green" : latestScore >= 6 ? "amber" : "red"}>{latestScore === undefined ? "NO SCAN" : "STATIC SCORE"}</Pill><h2>Latest quality score</h2><p>Computed from findings in the latest completed repository scan.</p></div></div>{severities.slice(0, 4).map(severity => <div className="panel severity-card" key={severity}><span className={severity.toLowerCase()}>{severity}</span><strong>{findings.filter(finding => finding.severity === severity && finding.state !== "Resolved").length}</strong><small>Open findings</small></div>)}</div>}
+      <div className="panel project-list-panel"><div className="panel-head"><div><h2>{title}</h2><p>{isBugs ? "Findings are candidates for triage; SDLM does not create bugs automatically." : "Every finding is attached to a saved commit and source location."}</p></div></div>{loading ? <div className="repository-empty">Loading findings…</div> : findings.length ? findings.map(finding => <div className="evidence-row" key={finding.id}><Pill tone={finding.severity.toLowerCase()}>{finding.severity}</Pill><div className="evidence-main"><strong>{finding.title}</strong><p>{finding.repositoryName} · {finding.category} · commit {finding.commitSha.slice(0, 10)}</p><small>{finding.detail}</small>{finding.filePath && sourceLink(finding) ? <a className="finding-source-link" href={sourceLink(finding)!} target="_blank" rel="noreferrer">{finding.filePath}{finding.lineNumber ? `:${finding.lineNumber}` : ""}</a> : <code>Repository-level check</code>}{finding.evidence && <code>{finding.evidence}</code>}</div><label className="finding-state"><span>Status</span><select aria-label={`State for ${finding.title}`} value={finding.state} onChange={event => void updateState(finding, event.target.value as FindingRecord["state"])}>{["Open", "Needs review", "Accepted", "Resolved"].map(state => <option key={state}>{state}</option>)}</select></label></div>) : <div className="repository-empty"><Activity size={22}/><strong>No saved scan findings</strong><span>Run verification on a connected repository to populate this view with live results.</span><button className="button secondary" onClick={() => onSelect("Verification Center")}>Start verification</button></div>}</div>
+    </>}
+  </>
+}
+
+function RepositoryPage({ onStartVerification }: { onStartVerification: (repositoryId: string) => Promise<void> }) {
+  const [repositories, setRepositories] = useState<RepositoryRecord[]>([])
+  const [loading, setLoading] = useState(true)
+  const [provider, setProvider] = useState<RepositoryProvider | "">("")
+  const [url, setUrl] = useState("")
+  const [token, setToken] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [verifyingId, setVerifyingId] = useState("")
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+
+  const loadRepositories = async () => {
+    setLoading(true)
+    try {
+      const response = await fetch("/api/repositories", { cache: "no-store" })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || "Could not load repositories.")
+      setRepositories(result.repositories as RepositoryRecord[])
+      setError("")
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not load repositories.")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { void loadRepositories() }, [])
+
+  const closeDialog = () => { setProvider(""); setUrl(""); setToken(""); setError("") }
+  const openDialog = (selected: RepositoryProvider = "github") => { setProvider(selected); setUrl(""); setToken(""); setError("") }
+  const syncRepository = (repository: RepositoryRecord) => { setProvider(repository.provider); setUrl(repository.url); setToken(""); setError("") }
+
+  const connectRepository = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!provider) { setError("Choose GitHub or GitLab."); return }
+    setBusy(true)
+    setError("")
+    try {
+      const response = await fetch("/api/repositories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider, url, token }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || "Could not connect this repository.")
+      setRepositories(current => [result.repository as RepositoryRecord, ...current.filter(repo => repo.id !== result.repository.id)])
+      setNotice(`${result.repository.fullName} ${result.updated ? "synced" : "connected"}.`)
+      closeDialog()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not connect this repository.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const disconnectRepository = async (repository: RepositoryRecord) => {
+    if (!window.confirm(`Disconnect ${repository.fullName}?`)) return
+    setError("")
+    try {
+      const response = await fetch(`/api/repositories?id=${encodeURIComponent(repository.id)}`, { method: "DELETE" })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || "Could not disconnect repository.")
+      setRepositories(current => current.filter(item => item.id !== repository.id))
+      setNotice(`${repository.fullName} disconnected.`)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not disconnect repository.")
+    }
+  }
+
+  const verifyRepository = async (repository: RepositoryRecord) => {
+    setVerifyingId(repository.id); setError("")
+    try {
+      await onStartVerification(repository.id)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not queue verification.")
+      setVerifyingId("")
+    }
+  }
+
+  const forgetProviderCredential = async () => {
+    if (!provider) return
+    const providerName = provider === "github" ? "GitHub" : "GitLab"
+    if (!window.confirm(`Remove the saved ${providerName} access token?`)) return
+    try {
+      const response = await fetch(`/api/repositories?forgetCredential=${provider}`, { method: "DELETE" })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || "Could not remove the saved token.")
+      setNotice(`${providerName} access token removed.`)
+      closeDialog()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not remove the saved token.")
+    }
+  }
+
+  const providerCount = (name: RepositoryProvider) => repositories.filter(repo => repo.provider === name).length
+
+  return <>
+    <div className="connection-grid">
+      {(["github", "gitlab"] as const).map(name => <div className="panel connection-card" key={name}>
+        <div className={`provider-icon ${name}`}>{name === "github" ? "GH" : "GL"}</div>
+        <div><h3>{name === "github" ? "GitHub" : "GitLab"}</h3><p>{name === "github" ? "Connect GitHub repositories" : "Connect GitLab projects"}</p></div>
+        <Pill tone={providerCount(name) ? "green" : "gray"}>{providerCount(name) ? `${providerCount(name)} connected` : "Not connected"}</Pill>
+        <button className="button secondary" onClick={() => openDialog(name)}>Connect {name === "github" ? "GitHub" : "GitLab"}</button>
+      </div>)}
+    </div>
+    {error && <div className="repo-alert error" role="alert">{error}</div>}
+    {notice && <div className="repo-alert success" role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss message"><X size={14}/></button></div>}
+    <div className="panel project-list-panel">
+      <div className="panel-head"><div><h2>Connected repositories <Pill tone="blue">{repositories.length}</Pill></h2><p>Repository details are fetched from GitHub or GitLab and saved to your SDLM workspace.</p></div><div className="heading-actions"><button className="button secondary" onClick={loadRepositories} disabled={loading}><Activity size={14}/> Reload list</button><button className="button primary" onClick={() => openDialog()}><Plus size={14}/> Connect repository</button></div></div>
+      {loading ? <div className="repository-empty">Loading repositories…</div> : repositories.length === 0 ? <div className="repository-empty"><GitBranch size={22}/><strong>No repositories connected</strong><span>Connect a public repository or provide an access token for a private one.</span><button className="button secondary" onClick={() => openDialog()}>Connect your first repository</button></div> : <div className="project-table-wrap"><table><thead><tr><th>REPOSITORY</th><th>DEFAULT BRANCH</th><th>LANGUAGE</th><th>VISIBILITY</th><th>STARS</th><th>LAST PUSHED</th><th></th></tr></thead><tbody>{repositories.map(repo => <tr key={repo.id}>
+        <td><div className="project-cell"><div className={`provider-icon ${repo.provider}`}>{repo.provider === "github" ? "GH" : "GL"}</div><div><a href={repo.url} target="_blank" rel="noreferrer"><strong>{repo.fullName}</strong></a><small>{repo.description || repo.provider.toUpperCase()}</small></div></div></td>
+        <td><span className="branch-label"><GitBranch size={13}/>{repo.defaultBranch}</span></td><td>{repo.language || "—"}</td><td><Pill tone={repo.visibility === "private" ? "amber" : "green"}>{repo.visibility}</Pill></td><td>{repo.stars.toLocaleString()}</td><td>{new Date(repo.updatedAt).toLocaleDateString()}</td><td className="repository-actions"><button className="icon-btn small" aria-label={`Sync ${repo.fullName}`} title="Sync repository metadata" onClick={() => syncRepository(repo)}><Activity size={14}/></button><button className="icon-btn small" aria-label={`Verify ${repo.fullName}`} title="Capture source snapshot and verify" disabled={Boolean(verifyingId)} onClick={() => void verifyRepository(repo)}>{verifyingId === repo.id ? <Clock3 size={14}/> : <ShieldCheck size={14}/>}</button><button className="icon-btn small" aria-label={`Disconnect ${repo.fullName}`} title="Disconnect repository" onClick={() => void disconnectRepository(repo)}><X size={15}/></button></td>
+      </tr>)}</tbody></table></div>}
+    </div>
+    {provider !== "" && <Modal title={`Connect ${provider === "github" ? "GitHub" : "GitLab"} repository`} onClose={closeDialog}>
+      <form onSubmit={connectRepository}>
+        <label className="field-label">Provider<select value={provider} onChange={event => setProvider(event.target.value as RepositoryProvider)}><option value="github">GitHub</option><option value="gitlab">GitLab</option></select></label>
+        <label className="field-label">Repository URL<input type="url" required value={url} onChange={event => setUrl(event.target.value)} placeholder={provider === "github" ? "https://github.com/owner/repository" : "https://gitlab.com/group/project"}/></label>
+        <label className="field-label">Access token <span className="muted">Optional for public repositories</span><input type="password" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} placeholder="Paste a provider access token"/></label>
+        <p className="hint-text">Use a read-only provider token. SDLM encrypts it before storing it so future repository syncs can reuse your access.</p>
+        {error && <div className="login-error" role="alert">{error}</div>}
+        <div className="modal-actions"><button type="button" className="button secondary" onClick={closeDialog}>Cancel</button><button type="button" className="button secondary" onClick={() => void forgetProviderCredential()}>Forget saved token</button><button type="submit" className="button primary" disabled={busy}>{busy ? "Connecting…" : "Connect repository"}</button></div>
+      </form>
+    </Modal>}
+  </>
+}
+
 function Modal({title,onClose,children}:{title:string;onClose:()=>void;children:React.ReactNode}) { return <div className="modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div className="modal-head"><h2 id="modal-title">{title}</h2><button className="icon-btn" aria-label="Close dialog" onClick={onClose}><X size={17}/></button></div>{children}</section></div> }
 
-export default function NexusApp() {
- const [section,setSection]=useState("Dashboard"),[collapsed,setCollapsed]=useState(false),[dark,setDark]=useState(false),[modal,setModal]=useState(false),[projectName,setProjectName]=useState(""),[created,setCreated]=useState<string[]>([]),[toast,setToast]=useState("")
+function LoginScreen({ onAuthenticate }: { onAuthenticate: (mode: "signin" | "create", name: string, email: string, password: string) => Promise<string | null> }) {
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
+  const [error, setError] = useState("")
+  const [mode, setMode] = useState<"signin" | "create">("signin")
+  const [showPassword, setShowPassword] = useState(false)
+  const [name, setName] = useState("")
+
+  const [submitting, setSubmitting] = useState(false)
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSubmitting(true)
+    setError("")
+    try {
+      const result = await onAuthenticate(mode, name.trim(), email.trim(), password)
+      if (result) setError(result)
+    } catch {
+      setError("We couldn’t save your account in this browser. Please try again.")
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="login-screen">
+      <aside className="login-story">
+        <div className="login-brand"><SdlmMark/><div><strong>SDLM</strong><small>SOFTWARE DELIVERY LIFECYCLE</small></div></div>
+        <div className="login-story-copy">
+          <div className="login-status"><i/> SOFTWARE DELIVERY, IN SYNC</div>
+          <h1>Bring every part of delivery <em>into focus.</em></h1>
+          <p>One connected workspace for the people, plans, and quality signals behind every release.</p>
+          <ul><li><Check/>Requirements through release, connected</li><li><Check/>Clear ownership across every team</li><li><Check/>Quality signals you can act on</li></ul>
+        </div>
+        <div className="login-story-footer"><span><ShieldCheck/> Protected workspace access</span><small>© 2026 SDLM</small></div>
+      </aside>
+      <section className="login-side">
+        <button className="login-back" onClick={() => {setMode("signin");setError("")}}><ChevronLeft size={16}/>Back to workspace</button>
+        <div className="login-form-wrap">
+          <div className="login-lock"><LockKeyhole size={19}/></div>
+          <p className="login-kicker">YOUR ENGINEERING WORKSPACE</p>
+          <h2>{mode === "signin" ? "Welcome back" : "Create your account"}</h2>
+          <p className="login-subtitle">{mode === "signin" ? "Sign in to continue to your SDLM workspace." : "Set up your account to join your engineering workspace."}</p>
+          <div className="login-tabs" role="tablist" aria-label="Authentication options">
+            <button role="tab" aria-selected={mode === "signin"} className={mode === "signin" ? "selected" : ""} onClick={() => {setMode("signin");setError("")}}>Sign in</button>
+            <button role="tab" aria-selected={mode === "create"} className={mode === "create" ? "selected" : ""} onClick={() => {setMode("create");setError("")}}>Create account</button>
+          </div>
+          <form onSubmit={handleSubmit} className="login-form">
+            {mode === "create" && <label className="login-field">Full name<input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" autoComplete="name"/> <span className="sr-only">Your name will appear in the workspace profile.</span></label>}
+            <label className="login-field">Email address<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" autoComplete="email"/></label>
+            <label className="login-field">Password<span className="password-wrap"><input type={showPassword ? "text" : "password"} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter your password" autoComplete={mode === "signin" ? "current-password" : "new-password"}/><button type="button" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword(!showPassword)}>{showPassword ? <EyeOff size={17}/> : <Eye size={17}/>}</button></span></label>
+            {error && <div className="login-error" role="alert">{error}</div>}
+            <button type="submit" className="login-submit" disabled={submitting}>{submitting ? "Please wait…" : mode === "signin" ? "Sign in to workspace" : "Create account"}<ArrowRight size={17}/></button>
+          </form>
+          <p className="login-secure"><ShieldCheck size={14}/>Your account is protected with secure authentication.</p>
+          <p className="login-policy">By continuing, you agree to your organization&apos;s access and security policies.</p>
+        </div>
+        <div className="login-side-footer">Built for teams that ship with confidence <Workflow size={14}/></div>
+      </section>
+    </div>
+  )
+}
+
+export default function SdlmApp() {
+ const [section,setSection]=useState("Dashboard"),[collapsed,setCollapsed]=useState(false),[dark,setDark]=useState(false),[modal,setModal]=useState(false),[projectName,setProjectName]=useState(""),[created,setCreated]=useState<string[]>([]),[toast,setToast]=useState(""),[user,setUser]=useState<AppUser|null>(null)
+
+ useEffect(() => {
+   let active = true
+   fetch("/api/auth", { cache: "no-store" })
+     .then(response => response.ok ? response.json() : Promise.reject())
+     .then(data => { if (active && data.user) setUser(data.user as AppUser) })
+     .catch(() => {})
+   return () => { active = false }
+ }, [])
+
  const select=(value:string)=>{setSection(value);window.scrollTo({top:0,behavior:"smooth"})}
  const showToast=(message:string)=>{setToast(message);window.setTimeout(()=>setToast(""),3200)}
  const [progress,setProgress]=useState(false)
  const startVerification=()=>{setProgress(true);showToast("Verification started in demo mode — no code was executed.");window.setTimeout(()=>setProgress(false),4500)}
- return <div className={`app-shell ${dark?"dark-mode":""}`}><Sidebar active={section} onSelect={select} collapsed={collapsed} onCollapse={()=>setCollapsed(!collapsed)}/><main className="main-shell"><Topbar section={section} onSelect={select} dark={dark} setDark={setDark}/><div className="content-shell"><PageContent key={section} section={section} onSelect={select} onCreate={()=>setModal(true)} onVerify={startVerification}/>{created.length>0&&<div className="sr-only" aria-live="polite">{created.length} projects created</div>}{progress&&<div className="progress-toast"><div className="toast-spinner"/><div><strong>Verification queued</strong><small>Simulation only · backend worker not connected</small></div><button aria-label="Dismiss" onClick={()=>setProgress(false)}><X size={15}/></button></div>}</div></main>{toast&&<div className="toast-message"><Check size={15}/>{toast}<button onClick={()=>setToast("")} aria-label="Dismiss"><X size={14}/></button></div>}{modal&&<Modal title={section==="Projects"||section==="Dashboard"?"Create project":section==="Team & Users"?"Invite team member":`Create ${section.toLowerCase()}`} onClose={()=>setModal(false)}><form onSubmit={e=>{e.preventDefault();const name=projectName.trim();if(!name){showToast("Enter a name to continue.");return}if(section==="Projects"||section==="Dashboard"){setCreated([...created,name]);setProjectName("");setModal(false);showToast(`${name} added to the demo project list.`)}else{setModal(false);showToast("Saved to the demo workspace.")}}}><label className="field-label">{section==="Team & Users"?"Email address":"Name"}<input required autoFocus value={projectName} onChange={e=>setProjectName(e.target.value)} placeholder={section==="Team & Users"?"teammate@company.com":"e.g. Customer Portal"}/></label><label className="field-label">{section==="Team & Users"?"Role":"Description"}{section==="Team & Users"?<select><option>Developer</option><option>Project Manager</option><option>Tester</option><option>Viewer</option></select>:<textarea placeholder="What is this work about?" rows={3}/>}</label>{(section==="Projects"||section==="Dashboard")&&<label className="field-label">Project type<select><option>Web application</option><option>API / Service</option><option>Mobile application</option><option>Platform</option></select></label>}<div className="modal-actions"><button type="button" className="button secondary" onClick={()=>setModal(false)}>Cancel</button><button type="submit" className="button primary"><Plus size={14}/>{section==="Team & Users"?"Send invitation":"Create"}</button></div></form></Modal>}</div>
+
+ const handleAuthenticate=async(mode:"signin"|"create",name:string,email:string,password:string):Promise<string|null>=>{
+   try {
+     const response=await fetch("/api/auth",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode,name,email,password})})
+     const result=await response.json()
+     if(!response.ok)return result.error||"We couldn’t sign you in. Please try again."
+     setUser(result.user as AppUser)
+     return null
+   } catch {
+     return "The SDLM server could not be reached. Please check your connection and try again."
+   }
+ }
+
+ const handleLogout=async()=>{
+   await fetch("/api/auth",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"logout"})}).catch(()=>{})
+   setUser(null)
+   setSection("Dashboard")
+ }
+
+ if (!user) {
+   return <LoginScreen onAuthenticate={handleAuthenticate} />
+ }
+
+ return <div className={`app-shell ${dark?"dark-mode":""}`}><Sidebar active={section} onSelect={select} collapsed={collapsed} onCollapse={()=>setCollapsed(!collapsed)} user={user}/><main className="main-shell"><Topbar section={section} onSelect={select} dark={dark} setDark={setDark} onLogout={handleLogout}/><div className="content-shell"><PageContent key={section} section={section} onSelect={select} onCreate={()=>setModal(true)} onVerify={startVerification} userName={user.name}/>{created.length>0&&<div className="sr-only" aria-live="polite">{created.length} projects created</div>}{progress&&<div className="progress-toast"><div className="toast-spinner"/><div><strong>Verification queued</strong><small>Simulation only · backend worker not connected</small></div><button aria-label="Dismiss" onClick={()=>setProgress(false)}><X size={15}/></button></div>}</div></main>{toast&&<div className="toast-message"><Check size={15}/>{toast}<button onClick={()=>setToast("")} aria-label="Dismiss"><X size={14}/></button></div>}{modal&&<Modal title={section==="Projects"||section==="Dashboard"?"Create project":section==="Team & Users"?"Invite team member":`Create ${section.toLowerCase()}`} onClose={()=>setModal(false)}><form onSubmit={e=>{e.preventDefault();const name=projectName.trim();if(!name){showToast("Enter a name to continue.");return}if(section==="Projects"||section==="Dashboard"){setCreated([...created,name]);setProjectName("");setModal(false);showToast(`${name} added to the demo project list.`)}else{setModal(false);showToast("Saved to the demo workspace.")}}}><label className="field-label">{section==="Team & Users"?"Email address":"Name"}<input required autoFocus value={projectName} onChange={e=>setProjectName(e.target.value)} placeholder={section==="Team & Users"?"teammate@company.com":"e.g. Customer Portal"}/></label><label className="field-label">{section==="Team & Users"?"Role":"Description"}{section==="Team & Users"?<select><option>Developer</option><option>Project Manager</option><option>Tester</option><option>Viewer</option></select>:<textarea placeholder="What is this work about?" rows={3}/>}</label>{(section==="Projects"||section==="Dashboard")&&<label className="field-label">Project type<select><option>Web application</option><option>API / Service</option><option>Mobile application</option><option>Platform</option></select></label>}<div className="modal-actions"><button type="button" className="button secondary" onClick={()=>setModal(false)}>Cancel</button><button type="submit" className="button primary"><Plus size={14}/>{section==="Team & Users"?"Send invitation":"Create"}</button></div></form></Modal>}</div>
 }
